@@ -10,7 +10,7 @@ KEY_FPR=E1096BCBFF6D418796DE78515384CE82BA52C83A
 
 echo "Instaluję pakiety"
 apt-get update -qq
-apt-get install -y -qq curl ca-certificates gpg alsa-utils xvfb openbox dbus-x11 x11-utils >/dev/null
+apt-get install -y -qq curl ca-certificates gpg alsa-utils apulse xvfb openbox dbus-x11 x11-utils >/dev/null
 apt-get install -y -qq --no-install-recommends x11vnc novnc websockify >/dev/null
 
 echo "Dodaję oficjalne repozytorium Spotify"
@@ -58,7 +58,7 @@ Wants=network-online.target
 User=spotify
 Environment=DISPLAY=:7 HOME=/home/spotify
 ExecStartPre=/bin/sleep 2
-ExecStart=/usr/bin/dbus-run-session -- /usr/bin/spotify
+ExecStart=/usr/bin/dbus-run-session -- /usr/bin/apulse /usr/bin/spotify
 Restart=on-failure
 RestartSec=10
 [Install]

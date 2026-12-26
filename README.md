@@ -70,6 +70,7 @@ Link skopiujesz w Spotify przez „Udostępnij”. Polecenie steruje tym urządz
 ## Gdy coś nie działa
 
 - **Cisza:** sprawdź, czy karta pokazuje `RUNNING`, a potem głośność `Master` i gniazdo (zwykle zielone).
+- **„Spotify nie może teraz tego odtworzyć” albo propozycja importu pliku:** aplikacja nie ma dostępu do dźwięku. Sprawdź, czy jest zainstalowany pakiet `apulse` i czy żaden inny program nie zajmuje karty.
 - **Karta zajęta:** wyjście może używać tylko jeden program naraz.
 - **Nie widać urządzenia w telefonie:** zaloguj się na to samo konto i sprawdź podgląd okna.
 - **Błąd odcisku klucza:** Spotify zmieniło klucz repozytorium. Sprawdź nowy na https://www.spotify.com/download/linux/ i popraw `KEY_ID` oraz `KEY_FPR` w `install/install.sh`.
