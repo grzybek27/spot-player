@@ -36,6 +36,7 @@ if [[ -z "${CARD:-}" || -z "${DEV:-}" ]]; then
 fi
 
 msg_info "Instalowanie pakietów"
+quiet dpkg --force-confold --configure -a  # dokańcza ewentualną przerwaną aktualizację
 quiet apt-get update
 [[ "$MODE" == update ]] && quiet apt-get -y -o Dpkg::Options::=--force-confold upgrade
 quiet apt-get install -y curl ca-certificates gpg alsa-utils apulse xvfb openbox dbus-x11 x11-utils
@@ -235,6 +236,7 @@ export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 wersja() { dpkg-query -W -f='${Version}' spotify-client; }
 przed="$(wersja)"
 echo "Aktualizuję pakiety..."
+dpkg --force-confold --configure -a >/dev/null
 apt-get update -qq
 apt-get -y -qq -o Dpkg::Options::=--force-confold upgrade >/dev/null
 po="$(wersja)"
