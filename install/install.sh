@@ -1,42 +1,77 @@
 #!/usr/bin/env bash
-# Działa wewnątrz kontenera Debian 13. Można uruchomić ponownie.
-set -euo pipefail
-export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+# Działa wewnątrz kontenera Debian 13: install.sh install|update
+# Kopiuje go i uruchamia ct/spotify-player.sh.
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive
 
-CARD="${CARD:-0}"
-VOLUME="${VOLUME:-60%}"
+MODE="${1:-install}"
+CONF=/etc/spotify-player.conf
+LOG=/var/log/spotify-player-install.log
 KEY_ID=5384CE82BA52C83A
 KEY_FPR=E1096BCBFF6D418796DE78515384CE82BA52C83A
 
-echo "Instaluję pakiety"
-apt-get update -qq
-apt-get install -y -qq curl ca-certificates gpg alsa-utils apulse xvfb openbox dbus-x11 x11-utils >/dev/null
-apt-get install -y -qq --no-install-recommends x11vnc novnc websockify >/dev/null
+YW=$'\033[33m'; GN=$'\033[1;92m'; RD=$'\033[01;31m'; CL=$'\033[m'
+msg_info()  { printf ' %s⏳%s %s...\n' "$YW" "$CL" "$1"; }
+msg_ok()    { printf ' %s✔️ %s %s\n' "$GN" "$CL" "$1"; }
+msg_error() { printf ' %s✖️ %s %s\n' "$RD" "$CL" "$1" >&2; }
+trap 'msg_error "Błąd w linii $LINENO: $BASH_COMMAND"; tail -n 15 "$LOG" >&2 || true' ERR
+: > "$LOG"
+quiet() { "$@" >>"$LOG" 2>&1; }
 
-echo "Dodaję oficjalne repozytorium Spotify"
+# Nowy kontener: bez czekania na zapis każdego pliku (na ZFS wielokrotnie szybciej). Przy aktualizacji zapis jest bezpieczny.
+if [[ "$MODE" == install ]]; then
+  echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/spotify-player-install
+else
+  rm -f /etc/dpkg/dpkg.cfg.d/spotify-player-install
+fi
+
+[[ $EUID -eq 0 ]] || { msg_error "Uruchom jako root"; exit 1; }
+[[ "$MODE" == install || "$MODE" == update ]] || { msg_error "Użycie: install.sh install|update"; exit 1; }
+
+# Przy aktualizacji wyjście dźwięku pochodzi z zapisanych ustawień.
+if [[ -z "${CARD:-}" || -z "${DEV:-}" ]]; then
+  saved="$(sed -n 's/^SOUND=\([0-9]*,[0-9]*\)$/\1/p' "$CONF" 2>/dev/null || true)"
+  [[ -n "$saved" ]] || saved="$(sed -n 's/.*"hw:\([0-9]*,[0-9]*\)".*/\1/p' /etc/asound.conf 2>/dev/null | head -1 || true)"
+  saved="${saved:-0,0}"; CARD="${saved%,*}"; DEV="${saved#*,}"
+fi
+
+msg_info "Instalowanie pakietów"
+quiet apt-get update
+[[ "$MODE" == update ]] && quiet apt-get -y -o Dpkg::Options::=--force-confold upgrade
+quiet apt-get install -y curl ca-certificates gpg alsa-utils apulse xvfb openbox dbus-x11 x11-utils
+quiet apt-get install -y --no-install-recommends x11vnc novnc websockify
+msg_ok "Pakiety"
+
+msg_info "Instalowanie Spotify z oficjalnego repozytorium"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-curl -fsS -m 30 "https://download.spotify.com/debian/pubkey_${KEY_ID}.asc" -o "$TMP/key.asc"
-gpg --batch --show-keys --with-colons "$TMP/key.asc" 2>/dev/null | grep -q "^fpr:.*:${KEY_FPR}:" \
-  || { echo "Błąd: klucz repozytorium Spotify ma inny odcisk niż oczekiwany" >&2; exit 1; }
+quiet curl -fsS -m 30 "https://download.spotify.com/debian/pubkey_${KEY_ID}.asc" -o "$TMP/key.asc"
+if ! gpg --batch --show-keys --with-colons "$TMP/key.asc" 2>>"$LOG" | grep "^fpr:.*:${KEY_FPR}:" >/dev/null; then
+  msg_error "Klucz repozytorium Spotify ma inny odcisk niż oczekiwany"; exit 1
+fi
 install -d -m755 /etc/apt/keyrings
-gpg --batch --yes --dearmor -o /etc/apt/keyrings/spotify.gpg "$TMP/key.asc"
+quiet gpg --batch --yes --dearmor -o /etc/apt/keyrings/spotify.gpg "$TMP/key.asc"
 chmod 644 /etc/apt/keyrings/spotify.gpg
 echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/spotify.gpg] https://repository.spotify.com stable non-free" \
   > /etc/apt/sources.list.d/spotify.list
-apt-get update -qq
-apt-get install -y -qq spotify-client >/dev/null
+quiet apt-get update
+quiet apt-get install -y spotify-client
+id spotify &>/dev/null || useradd -m -s /usr/sbin/nologin -G audio spotify
+msg_ok "Spotify $(dpkg-query -W -f='${Version}' spotify-client | sed 's/^1://; s/\.g[0-9a-f]*$//')"
 
-id spotify >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin -G audio spotify
-
-echo "Ustawiam wyjście na kartę $CARD"
+msg_info "Ustawianie dźwięku"
+echo "SOUND=$CARD,$DEV" > "$CONF"
 cat > /etc/asound.conf <<A
-pcm.!default { type plug slave.pcm "hw:${CARD},0" }
+pcm.!default { type plug slave.pcm "hw:${CARD},${DEV}" }
 ctl.!default { type hw card ${CARD} }
 A
-amixer -q -c"$CARD" sset Master "$VOLUME" unmute || echo "Uwaga: karta nie ma regulatora Master"
-alsactl store "$CARD" || true
+if [[ "$MODE" == install ]]; then
+  quiet amixer -c"$CARD" sset Master 60% unmute || true  # wyjścia HDMI nie mają regulatora Master
+fi
+quiet alsactl store "$CARD" || true
+msg_ok "Wyjście dźwięku $CARD,$DEV"
 
+msg_info "Tworzenie usług i poleceń"
 cat > /etc/systemd/system/spotify-screen.service <<'A'
 [Unit]
 Description=Niewidoczny ekran dla Spotify
@@ -48,7 +83,7 @@ Restart=on-failure
 WantedBy=multi-user.target
 A
 
-cat > /etc/systemd/system/spotify-player.service <<'A'
+cat > /etc/systemd/system/spotify-player.service <<A
 [Unit]
 Description=Oficjalna aplikacja Spotify (głośnik Connect)
 Requires=spotify-screen.service
@@ -57,6 +92,7 @@ Wants=network-online.target
 [Service]
 User=spotify
 Environment=DISPLAY=:7 HOME=/home/spotify
+ExecStartPre=-+/usr/sbin/alsactl restore ${CARD}
 ExecStartPre=/bin/sleep 2
 ExecStart=/usr/bin/dbus-run-session -- /usr/bin/apulse /usr/bin/spotify
 Restart=on-failure
@@ -87,7 +123,7 @@ ExecStart=/usr/bin/websockify --web /usr/share/novnc 6080 127.0.0.1:5907
 RuntimeMaxSec=1800
 A
 
-cat > /usr/bin/spotify-podglad <<'A'
+cat > /usr/bin/spotify-podglad <<'PODGLAD_KONIEC'
 #!/usr/bin/env bash
 # Włącza na 30 minut podgląd okna Spotify z nowym hasłem. "spotify-podglad stop" wyłącza go od razu.
 set -euo pipefail
@@ -107,8 +143,7 @@ systemctl start spotify-podglad
 echo "Adres: http://$(hostname -I | awk '{print $1}'):6080/vnc.html"
 echo "Hasło: $PASS"
 echo "Podgląd wyłączy się sam po 30 minutach."
-A
-chmod 755 /usr/bin/spotify-podglad
+PODGLAD_KONIEC
 
 cat > /usr/bin/spotify-graj <<'GRAJ_KONIEC'
 #!/usr/bin/env bash
@@ -185,14 +220,60 @@ esac
 sleep 3
 STAN="$(co_gra)"
 echo "$STAN"
-if [[ "$STAN" == Gra:* ]] && ! grep -qs '^state: RUNNING' /proc/asound/card*/pcm0p/sub0/status; then
+if [[ "$STAN" == Gra:* ]] && ! grep -qs '^state: RUNNING' /proc/asound/card*/pcm*p/sub0/status; then
   echo "Uwaga: karta serwera nic nie odbiera, więc muzyka gra pewnie na innym urządzeniu (np. telefonie)." >&2
   echo "W aplikacji Spotify na telefonie wybierz na liście urządzeń ten kontener." >&2
 fi
 GRAJ_KONIEC
-chmod 755 /usr/bin/spotify-graj
 
+cat > /usr/bin/update <<'A'
+#!/usr/bin/env bash
+# Aktualizuje Spotify i system w tym kontenerze.
+set -euo pipefail
+export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+[ "$(id -u)" = 0 ] || { echo "Uruchom jako root" >&2; exit 1; }
+wersja() { dpkg-query -W -f='${Version}' spotify-client; }
+przed="$(wersja)"
+echo "Aktualizuję pakiety..."
+apt-get update -qq
+apt-get -y -qq -o Dpkg::Options::=--force-confold upgrade >/dev/null
+po="$(wersja)"
+if [ "$przed" = "$po" ]; then
+  echo "Spotify jest aktualne ($po)."
+else
+  systemctl restart spotify-player
+  echo "Zaktualizowano Spotify: $przed -> $po"
+fi
+A
+chmod 755 /usr/bin/spotify-podglad /usr/bin/spotify-graj /usr/bin/update
+
+cat > /etc/profile.d/spotify-player.sh <<'A'
+if [ -t 1 ]; then
+  printf '\n  Spotify Player\n'
+  printf '    spotify-graj "link"   puszcza utwór, album lub playlistę (samo spotify-graj: pomoc)\n'
+  printf '    spotify-podglad       okno Spotify w przeglądarce, np. do logowania\n'
+  printf '    update                aktualizacja\n\n'
+fi
+A
+
+# Konsola w panelu Proxmoxa bez pytania o hasło (jak w community-scripts); kontener nie ma hasła roota.
+install -d /etc/systemd/system/container-getty@1.service.d
+cat > /etc/systemd/system/container-getty@1.service.d/override.conf <<'A'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --noclear --keep-baud tty%I 115200,38400,9600 $TERM
+A
 systemctl daemon-reload
-systemctl enable spotify-screen spotify-player >/dev/null 2>&1
+systemctl restart container-getty@1.service
+quiet systemctl enable spotify-screen spotify-player
+msg_ok "Usługi i polecenia"
+
+msg_info "Uruchamianie Spotify"
 systemctl restart spotify-screen spotify-player
-echo "Spotify uruchomione na niewidocznym ekranie."
+sleep 6
+systemctl is-active --quiet spotify-player || { msg_error "Spotify się nie uruchomiło: journalctl -u spotify-player"; exit 1; }
+quiet apt-get -y autoremove
+quiet apt-get clean
+rm -f /etc/dpkg/dpkg.cfg.d/spotify-player-install
+sync
+msg_ok "Spotify działa"

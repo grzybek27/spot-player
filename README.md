@@ -12,24 +12,38 @@ Kontener tylko odtwarza. Nie nagrywa, nie zapisuje utworów do plików i nie ma 
 
 ## Instalacja
 
-Na hoście Proxmox, jako root, w katalogu z tym repozytorium:
+Repozytorium jest prywatne, więc najpierw skopiuj cały jego folder na hosta Proxmox (np. przez `git clone` z własnym tokenem albo `scp`). Potem w tym folderze, jako root:
 
 ```bash
 bash ct/spotify-player.sh
 ```
 
-Ustawienia podajesz przed poleceniem, np. `CARD=1 ONBOOT=1 bash ct/spotify-player.sh`.
+Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek:
+
+```bash
+NONINTERACTIVE=1 var_cpu=2 var_sound=0,0 bash ct/spotify-player.sh
+```
 
 | Zmienna | Domyślnie | Znaczenie |
 |---|---|---|
-| `CTID` | pierwszy wolny | ID kontenera |
-| `CARD` | `0` | numer karty dźwiękowej |
-| `CORES` | `2` | rdzenie i limit zużycia procesora |
-| `MEMORY` | `3072` | RAM w MB |
-| `DISK` | `12` | dysk w GB |
-| `STORAGE` | magazyn z największą ilością miejsca | gdzie utworzyć dysk |
-| `BRIDGE` | `vmbr0` | mostek sieciowy |
-| `ONBOOT` | `0` | `1` uruchamia kontener razem z serwerem |
+| `var_ctid` | pierwszy wolny | ID kontenera |
+| `var_hostname` | `spotify-player` | nazwa, widoczna też w Spotify |
+| `var_cpu` | `2` | rdzenie i limit zużycia procesora |
+| `var_ram` | `3072` | RAM w MiB |
+| `var_disk` | `12` | dysk w GiB |
+| `var_storage` | magazyn z największą ilością miejsca | gdzie utworzyć dysk |
+| `var_bridge` | `vmbr0` | mostek sieciowy |
+| `var_net` | `dhcp` | albo stały adres, np. `192.168.1.50/24` |
+| `var_gateway` | brak | brama, wymagana przy stałym adresie |
+| `var_onboot` | `1` | uruchamianie razem z serwerem |
+| `var_sound` | pierwsze wyjście | karta i urządzenie z `cat /proc/asound/pcm` |
+
+## Aktualizacja
+
+- W konsoli kontenera: `update` aktualizuje Spotify i system.
+- Na hoście: `bash ct/spotify-player.sh update <ID>` dodatkowo wgrywa nową wersję skryptów z tego folderu.
+
+Logowanie i głośność zostają.
 
 ## Logowanie
 
@@ -43,7 +57,7 @@ Połączenie z podglądem nie jest szyfrowane. Używaj go tylko w sieci domowej.
 
 ## Sterowanie z konsoli
 
-W konsoli kontenera (z hosta: `pct exec <ID> -- spotify-graj ...`):
+W konsoli kontenera w panelu Proxmoxa, która loguje się sama (z hosta: `pct exec <ID> -- spotify-graj ...`):
 
 ```bash
 spotify-graj "https://open.spotify.com/track/ID"   # utwór, album, playlista lub wykonawca
@@ -62,10 +76,9 @@ Link skopiujesz w Spotify przez „Udostępnij”. Polecenie steruje tym urządz
 |---|---|
 | Stan | `pct exec <ID> -- systemctl status spotify-player` |
 | Restart Spotify | `pct exec <ID> -- systemctl restart spotify-player` |
-| Głośność karty | `pct exec <ID> -- amixer -c0 sset Master 80%` |
+| Głośność karty | `pct exec <ID> -- sh -c "amixer -c0 sset Master 80% && alsactl store"` |
 | Test głośników | zatrzymaj `spotify-player`, potem `pct exec <ID> -- speaker-test -c2 -t sine -l1` |
 | Czy dźwięk płynie | `cat /proc/asound/card0/pcm0p/sub0/status` (`RUNNING` podczas grania) |
-| Aktualizacja | `pct exec <ID> -- bash -c "apt-get update && apt-get -y upgrade"` |
 
 ## Gdy coś nie działa
 
