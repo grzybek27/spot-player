@@ -38,7 +38,10 @@ fi
 msg_info "Instalowanie pakietów"
 quiet dpkg --force-confold --configure -a  # dokańcza ewentualną przerwaną aktualizację
 quiet apt-get update
-[[ "$MODE" == update ]] && quiet apt-get -y -o Dpkg::Options::=--force-confold upgrade
+if [[ "$MODE" == update ]]; then
+  quiet apt-get -y -o Dpkg::Options::=--force-confold --fix-broken install
+  quiet apt-get -y -o Dpkg::Options::=--force-confold upgrade
+fi
 quiet apt-get install -y curl ca-certificates gpg alsa-utils apulse xvfb openbox dbus-x11 x11-utils
 quiet apt-get install -y --no-install-recommends x11vnc novnc websockify
 msg_ok "Pakiety"
@@ -238,6 +241,7 @@ przed="$(wersja)"
 echo "Aktualizuję pakiety..."
 dpkg --force-confold --configure -a >/dev/null
 apt-get update -qq
+apt-get -y -qq -o Dpkg::Options::=--force-confold --fix-broken install >/dev/null
 apt-get -y -qq -o Dpkg::Options::=--force-confold upgrade >/dev/null
 po="$(wersja)"
 if [ "$przed" = "$po" ]; then
