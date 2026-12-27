@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Panel "co teraz gra" i ustawienia aktualizacji. Dane z aplikacji Spotify przez MPRIS."""
-import base64, glob, hashlib, hmac, json, os, re, secrets, subprocess, sys, threading, time
+import base64, glob, hashlib, hmac, json, os, re, secrets, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -120,14 +120,16 @@ def play(uri):
     old = read_now()
     target = old["url"] if one and ident in old["url"] else ""  # ten sam utwór jeszcze raz
     rewind = bool(target)
-    tries, end = 0, time.monotonic() + 4
+    tries, began = 0, time.monotonic()
+    end = began + 4
     command("OpenUri", "string:" + uri)
     while time.monotonic() < end:
         time.sleep(0.2)
         now = read_now()
-        if rewind and now["url"] == target:  # od początku, a nie od miejsca, w którym stał
-            command("SetPosition", "objpath:/com/spotify/%s/%s" % (kind, target.rsplit("/", 1)[1]), "int64:0")
+        if rewind and now["url"] == target and now["position"] <= time.monotonic() - began + 1:
             rewind = False
+        elif rewind and now["url"] == target:  # od początku, a nie od miejsca, w którym stał; aż Spotify posłucha
+            command("SetPosition", "objpath:/com/spotify/%s/%s" % (kind, target.rsplit("/", 1)[1]), "int64:0")
         elif not target:
             # Spotify może podać inny identyfikator tego samego nagrania, więc liczy się pierwszy nowy utwór.
             if now["url"] != old["url"]:
@@ -172,7 +174,7 @@ def print_status():
 
 
 def single():
-    """Po puszczeniu jednego utworu: wstrzymuje na jego końcu. Kończy pracę, gdy ktoś wybierze coś innego."""
+    """Po puszczeniu jednego utworu: wstrzymuje na jego końcu (True). False, gdy ktoś wybrał coś innego."""
     token = secrets.token_hex(8)
     watch_token(token)
     now = read_now()
@@ -181,13 +183,15 @@ def single():
         if now["url"] != url:
             if left <= 13:  # utwór się skończył (także przy przenikaniu do 12 s), a nie zmienił go człowiek
                 finish(track)
-            return
+                return True
+            return False
         track, left = now, now["length"] - now["position"]
         if now["state"] == "playing" and now["length"] and left <= 0.4:
             finish(track)
-            return
+            return True
         time.sleep(1 if now["state"] != "playing" else min(1, max(0.05, left - 0.4)))
         now = read_now()
+    return False
 
 
 lock, cached, cached_at = threading.Lock(), None, 0.0
@@ -201,6 +205,125 @@ def now_playing():
             cached, cached_at = read_state(), time.monotonic()
         age = time.monotonic() - cached_at
         return dict(cached, position=cached["position"] + (age if cached["state"] == "playing" else 0))
+
+
+class Queue:
+    """Kolejka utworów z przerwą między nimi. Stany: idle, playing, break."""
+
+    def __init__(self):
+        self.lock, self.playing = threading.RLock(), threading.Lock()
+        self.run, self.state, self.until, self.hold, self.go = 0, "idle", 0.0, False, False
+        try:
+            self.items = json.loads(read_text(os.path.join(FLAGS, "queue.json")) or "[]")
+        except ValueError:
+            self.items = []
+
+    def save(self):
+        path = os.path.join(FLAGS, "queue.json")
+        with open(path + ".part", "w", encoding="utf-8") as f:
+            json.dump(self.items, f, ensure_ascii=False)
+        os.replace(path + ".part", path)
+
+    def view(self):
+        with self.lock:
+            left = max(0, self.until - time.monotonic()) if self.state == "break" else 0
+            return {"state": self.state, "left": left, "hold": self.hold,
+                    "items": [{"id": i["id"], "title": i["title"]} for i in self.items]}
+
+    def add(self, uris):
+        new = [{"id": secrets.token_hex(4), "uri": u, "title": ""} for u in uris]
+        with self.lock:
+            self.items += new[:max(0, 500 - len(self.items))]
+            self.save()
+        threading.Thread(target=self.fill_titles, args=(new,), daemon=True).start()
+
+    def fill_titles(self, new):
+        for item in new:
+            kind, ident = item["uri"].split(":")[1:]
+            url = "https://open.spotify.com/oembed?url=" + urllib.parse.quote(f"https://open.spotify.com/{kind}/{ident}", safe="")
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "spotify-panel"}), timeout=8) as r:
+                    title = str(json.loads(r.read(100000)).get("title", ""))[:200]
+            except (OSError, ValueError):
+                title = ""
+            with self.lock:
+                item["title"] = title or "Utwór " + ident[:6]
+                self.save()
+
+    def remove(self, ident):
+        with self.lock:
+            self.items = [i for i in self.items if ident and i["id"] != ident]
+            self.save()
+
+    def stop(self):
+        with self.lock:
+            self.run += 1
+            self.state, self.hold = "idle", False
+
+    def start(self):
+        """Następny utwór od razu: z bezczynności, w trakcie przerwy albo zamiast obecnego."""
+        with self.lock:
+            if self.state == "break":
+                self.go = True
+                return
+            if self.items:
+                self.run += 1
+                self.state, self.hold = "playing", False
+                threading.Thread(target=self.work, args=(self.run,), daemon=True).start()
+
+    def set_hold(self, on):
+        """Zatrzymuje odliczanie; po wznowieniu przerwa liczy się od początku."""
+        with self.lock:
+            if self.state == "break":
+                self.hold, self.until = on, time.monotonic() + gap()
+
+    def work(self, run):
+        while True:
+            with self.playing:  # poprzedni utwór mógł się jeszcze uruchamiać
+                with self.lock:
+                    if run != self.run:
+                        return
+                    if not self.items:
+                        self.state = "idle"
+                        return
+                    item, self.state = self.items.pop(0), "playing"
+                    self.save()
+                play(item["uri"])
+            ended = single() if run == self.run else False
+            with self.lock:
+                if run != self.run:
+                    return
+                if not ended or not self.items:  # ktoś wybrał coś innego albo to był ostatni utwór
+                    self.state = "idle"
+                    return
+                self.state, self.hold, self.go, self.until = "break", False, False, time.monotonic() + gap()
+            token, began, playing = watch_token(), time.monotonic(), 0
+            while True:
+                with self.lock:
+                    if run != self.run:
+                        return
+                    if self.go or (not self.hold and time.monotonic() >= self.until):
+                        break
+                    if self.hold:
+                        self.until = time.monotonic() + gap()
+                # Po zatrzymaniu Spotify jeszcze chwilę zgłasza "gra", więc liczy się dopiero granie przez ok. sekundę.
+                playing = playing + 1 if read_now()["state"] == "playing" else 0
+                if playing and time.monotonic() - began < 2:
+                    command("Pause")
+                    playing = 0
+                if watch_token() != token or playing >= 5:  # w przerwie puszczono coś innego
+                    with self.lock:
+                        if run == self.run:
+                            self.state = "idle"
+                    return
+                time.sleep(0.2)
+
+
+def gap():
+    try:
+        return min(600, max(0, int(read_text(os.path.join(FLAGS, "gap")) or 5)))
+    except ValueError:
+        return 5
 
 
 def password_hash(password, salt):
@@ -331,7 +454,7 @@ def settings():
     return {"auto": os.path.exists(os.path.join(FLAGS, "auto-update")),
             "waiting": os.path.exists(os.path.join(FLAGS, "update-now")),
             "commit": read_text(os.path.join(STATE, "commit")).strip()[:7],
-            "status": status, "quality": quality(), **outputs()}
+            "status": status, "quality": quality(), "gap": gap(), **outputs()}
 
 
 def set_flag(name, on):
@@ -366,7 +489,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self.reply(200, "text/html; charset=utf-8", read_text(PAGE).encode())
         elif path == "/api/now":
-            self.json(200, now_playing())
+            self.json(200, dict(now_playing(), queue=queue.view()))
         elif path == "/api/settings":
             if self.logged_in():
                 self.json(200, settings())
@@ -382,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(415, {"error": "Oczekiwano JSON"})
         try:
             size = int(self.headers.get("Content-Length", ""))
-            if not 0 <= size <= 4096:
+            if not 0 <= size <= 65536:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
@@ -417,8 +540,33 @@ class Handler(BaseHTTPRequestHandler):
             uri = parse_link(data["link"])
             if not uri:
                 return self.json(400, {"error": "To nie jest link do Spotify. W Spotify wybierz Udostępnij → Kopiuj link."})
+            queue.stop()
             play_in_background(uri)
             return self.json(200, {})
+        if self.path == "/api/queue":
+            action = data.get("action")
+            if action == "add":
+                words = str(data.get("links", "")).split()
+                uris = [parse_link(w) for w in words]
+                if not uris or not all(u and u.split(":")[1] in ("track", "episode") for u in uris):
+                    return self.json(400, {"error": "Do kolejki dodasz linki do utworów. Z playlisty: zaznacz w Spotify "
+                                                    "wszystkie utwory, skopiuj je i wklej tutaj."})
+                queue.add(uris)
+            elif action == "start":
+                queue.start()
+            elif action == "hold":
+                queue.set_hold(data.get("on") is True)
+            elif action == "remove":
+                queue.remove(str(data.get("id", "")))
+            elif action == "clear":
+                queue.remove("")
+            else:
+                return self.json(400, {"error": "Nieznane polecenie"})
+            return self.json(200, {})
+        if self.path == "/api/settings" and type(data.get("gap")) is int and 0 <= data["gap"] <= 600:
+            with open(os.path.join(FLAGS, "gap"), "w") as f:
+                f.write(str(data["gap"]))
+            return self.json(200, settings())
         if self.path == "/api/pause":
             command("Pause")
             return self.json(200, {})
@@ -470,4 +618,5 @@ if __name__ == "__main__":
         if read_text(os.path.join(FLAGS, "output")) in OUTPUTS:
             apply_output(read_text(os.path.join(FLAGS, "output")))
     else:
+        queue = Queue()
         ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

@@ -39,6 +39,8 @@ Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz
 
 `http://<adres kontenera>:8080` pokazuje, co teraz gra. Podgląd widzi każdy w sieci domowej, a sterowanie i **Ustawienia** wymagają zalogowania (raz na 12 godzin). Żeby coś puścić, wklej link ze Spotify i kliknij **Play**. Login i hasło podajesz w okienku przy instalacji, a zmienisz je poleceniem `player password` w konsoli kontenera. Połączenie nie jest szyfrowane, więc nie wystawiaj panelu do internetu.
 
+Obok jest **kolejka** utworów z przerwą między nimi, np. na przygotowanie się do kolejnego układu tanecznego. W przerwie widać odliczanie; można je zatrzymać albo zacząć od razu. Długość przerwy (domyślnie 5 s, do 10 minut) zmienisz w Ustawieniach. Do kolejki wkleisz kilka linków do utworów naraz.
+
 W Ustawieniach przełączysz też wyjście dźwięku: głośniki z tyłu serwera, słuchawki z przodu albo oba naraz. Panel pokazuje, które gniazdo jest zajęte. HDMI wybiera się przy instalacji.
 
 Tam też wybierzesz jakość, także bezstratną (wymaga Premium). Dźwięk idzie na kartę w 44,1 kHz i 32 bitach, więc nie traci jakości po drodze.

@@ -7,7 +7,9 @@
 @media(prefers-color-scheme:dark){:root{--bg:#1a1816;--card:#25221f;--fg:#f2ede6;--mut:#a89f94;--line:#3a3530;--acc:#f0925c}}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif}
-main{width:100%;max-width:400px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+#page{display:grid;gap:20px;width:100%;max-width:400px;align-items:start}
+@media(min-width:820px){#page{grid-template-columns:400px 360px;max-width:780px}}
+main,aside{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
 #state{margin:0 0 14px;color:var(--mut);font-size:14px}
 #state.on{color:var(--acc);font-weight:600}
 #cover{display:block;width:100%;aspect-ratio:1;border-radius:8px;object-fit:cover;background:var(--line)}
@@ -26,6 +28,13 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--card);font
 button.text{background:none;border:0;padding:0;color:var(--acc);text-decoration:underline;font-size:13px}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #play{margin-top:16px}
+textarea{width:100%;font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 14px;background:var(--bg);resize:vertical}
+#qn{color:var(--mut);font-weight:400}#cnt{font-size:22px;font-weight:600;color:var(--acc);margin-bottom:10px;font-variant-numeric:tabular-nums}
+#brk{margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+#qlist{margin:0 0 14px;padding:0;list-style:none;max-height:320px;overflow:auto;counter-reset:q}
+#qlist li{display:flex;gap:10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line);counter-increment:q}
+#qlist li::before{content:counter(q);color:var(--mut);font-size:13px;min-width:1.4em;text-align:right}
+#qlist span{flex:1;min-width:0;overflow-wrap:anywhere}#qempty{margin:0 0 14px}#qadd{margin-top:16px}
 #settings{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 h2{margin:0 0 12px;font-size:18px}
 form,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -39,7 +48,7 @@ fieldset label.sw{margin-bottom:8px}
 small,.note{display:block;color:var(--mut);font-size:13px}
 .note{margin:12px 0 0}.err{color:var(--acc)}
 code{overflow-wrap:anywhere;font-size:12px}
-</style></head><body><main>
+</style></head><body><div id="page"><main>
 <p id="state" role="status">Łączę...</p>
 <div id="track" hidden>
 <img id="cover" alt="">
@@ -55,6 +64,9 @@ code{overflow-wrap:anywhere;font-size:12px}
 <form id="login" hidden><input id="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Login" placeholder="Login" required><input id="pass" type="password" autocomplete="current-password" aria-label="Hasło" placeholder="Hasło" required><button class="main">Zaloguj</button></form>
 <div id="opts" hidden>
 <fieldset id="outs" hidden><legend>Wyjście dźwięku</legend></fieldset>
+<label class="pick" for="gap">Przerwa między utworami w kolejce (sekundy)</label>
+<form id="gapf"><input id="gap" type="number" min="0" max="600" step="1" inputmode="numeric" required><button>Zapisz</button></form>
+<p class="hint" id="gaph">Od 0 do 600. Zmiana działa od następnej przerwy.</p>
 <label class="pick" for="quality">Jakość</label>
 <select id="quality"><option value="lossless">Bezstratna (najlepsza)</option><option value="very_high">Bardzo wysoka</option><option value="high">Wysoka</option><option value="auto">Automatyczna</option></select>
 <p class="hint">Zmiana uruchamia Spotify od nowa, więc muzyka przestaje grać na ok. 20 sekund. Bezstratna wymaga Premium; utwór bez takiej wersji gra w najlepszej dostępnej.</p>
@@ -62,15 +74,30 @@ code{overflow-wrap:anywhere;font-size:12px}
 <div class="row"><button class="main" id="now" type="button">Aktualizuj teraz</button><button class="text" id="out" type="button">Wyloguj</button></div>
 <p class="note" id="ver"></p><p class="note" id="upd" role="status"></p>
 </div><p class="note err" id="err" role="alert"></p></section>
-</main><script>
+</main><aside aria-labelledby="qh"><h2 id="qh">Kolejka <span id="qn"></span></h2>
+<div id="brk" hidden><p id="cnt" role="timer"></p><div class="row"><button class="main" id="qgo" type="button">Zacznij teraz</button><button id="qhold" type="button">Zatrzymaj odliczanie</button></div></div>
+<ol id="qlist"></ol><p class="note" id="qempty">Kolejka jest pusta.</p>
+<div class="row"><button class="main" id="qstart" type="button">Graj kolejkę</button><button class="text" id="qclear" type="button">Wyczyść</button></div>
+<form id="qadd"><textarea id="links" rows="3" spellcheck="false" aria-label="Linki do utworów" placeholder="Wklej linki do utworów, może być kilka naraz" required></textarea><button>Dodaj do kolejki</button></form>
+</aside></div><script>
 const $=i=>document.getElementById(i);let d=null,at=0;
 const t=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
-function tick(){if(!d||!d.title)return;let p=d.position+(d.state==='playing'?(performance.now()-at)/1000:0);
+function tick(){if(d)brk();if(!d||!d.title)return;let p=d.position+(d.state==='playing'?(performance.now()-at)/1000:0);
  if(d.length)p=Math.min(p,d.length);$('pos').textContent=t(p);$('len').textContent=d.length?t(d.length):'';
  $('fill').style.width=(d.length?p/d.length*100:0)+'%'}
-function show(){const on=d.state==='playing';
- $('state').textContent={playing:'Teraz gra',paused:'Pauza',finished:'Zakończono',stopped:'Nic nie gra',offline:'Spotify nie działa'}[d.state];
- $('state').className=on?'on':'';$('toggle').hidden=!d.title;$('toggle').textContent=on?'Pauza':d.state==='finished'?'Od początku':'Wznów';$('track').hidden=!d.title;
+const songs=n=>n===1?'1 utwór':n+(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?' utwory':' utworów');
+function brk(){const q=d.queue,on=q.state==='break';$('brk').hidden=!on;if(!on)return;
+ const s=Math.max(0,q.left-(performance.now()-at)/1000);
+ $('cnt').textContent=q.hold?'Przerwa: czekam na Was':'Następny za '+t(Math.ceil(s));$('qhold').textContent=q.hold?'Odliczaj od nowa':'Zatrzymaj odliczanie'}
+let qkey='';
+function drawq(){const q=d.queue,n=q.items.length,k=JSON.stringify(q.items);$('qn').textContent=n?'('+songs(n)+')':'';$('qempty').hidden=n>0;
+ $('qstart').hidden=!n||q.state==='break';$('qstart').textContent=q.state==='playing'?'Następny teraz':'Graj kolejkę';$('qclear').hidden=!n;
+ if(k===qkey)return;qkey=k;$('qlist').replaceChildren(...q.items.map(i=>{const l=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');
+  s.textContent=i.title||'Wczytuję tytuł...';b.type='button';b.className='text';b.textContent='Usuń';b.setAttribute('aria-label','Usuń z kolejki: '+i.title);
+  b.onclick=()=>control('queue',{action:'remove',id:i.id});l.append(s,b);return l}))}
+function show(){drawq();const on=d.state==='playing';
+ $('state').textContent=d.queue.state==='break'?'Przerwa':{playing:'Teraz gra',paused:'Pauza',finished:'Zakończono',stopped:'Nic nie gra',offline:'Spotify nie działa'}[d.state];
+ $('state').className=on?'on':'';$('toggle').hidden=!d.title||d.queue.state==='break';$('toggle').textContent=on?'Pauza':d.state==='finished'?'Od początku':'Wznów';$('track').hidden=!d.title;
  $('title').textContent=d.title;$('artist').textContent=d.artist;$('album').textContent=d.album;
  $('cover').hidden=!d.cover;if(d.cover&&$('cover').getAttribute('src')!==d.cover)$('cover').src=d.cover;
  $('cover').alt=d.album?'Okładka: '+d.album:'';
@@ -91,7 +118,7 @@ function outs(j){const l=j.outputs||[];$('outs').hidden=!l.length;
 async function api(p,b){const r=await fetch('api/'+p,b===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
  const j=await r.json().catch(()=>({}));if(!r.ok&&r.status!==401)throw Error(j.error||'Błąd '+r.status);return[r.status,j]}
 function opts(s,j){const ok=s===200;$('opts').hidden=!ok;$('login').hidden=ok||j.password_set===false;$('nopass').hidden=ok||j.password_set!==false;clearTimeout(timer);
- if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';outs(j);if(document.activeElement!==$('quality'))$('quality').value=j.quality;$('auto').checked=j.auto;$('now').disabled=run;
+ if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';outs(j);if(document.activeElement!==$('gap'))$('gap').value=j.gap;if(document.activeElement!==$('quality'))$('quality').value=j.quality;$('auto').checked=j.auto;$('now').disabled=run;
  $('ver').textContent=j.commit?'Zainstalowana wersja: '+j.commit:'';
  $('upd').className='note'+(u.state==='error'&&!run?' err':'');
  $('upd').textContent=run?'Trwa aktualizacja. Muzyka może na chwilę przerwać.':u.message?'Ostatnio ('+new Date(u.at).toLocaleString('pl')+'): '+u.message:'';
@@ -102,13 +129,18 @@ let want=null;
 function perr(s){$('perr').textContent=s;$('perr').hidden=!s}
 async function control(p,b){perr('');try{const[s]=await api(p,b);
   if(s===401){want=[p,b];if($('settings').hidden)$('gear').click();perr('Zaloguj się, a polecenie wykona się samo.');return}
-  want=null;if(p==='play')$('url').value='';setTimeout(load,p==='play'?1500:400)}
+  want=null;if(p==='play')$('url').value='';if(b.action==='add')$('links').value='';setTimeout(load,p==='play'?1500:400)}
  catch(e){perr(e instanceof TypeError?'Brak połączenia z kontenerem':e.message)}}
 $('play').onsubmit=e=>{e.preventDefault();control('play',{link:$('url').value})};
+$('qadd').onsubmit=e=>{e.preventDefault();control('queue',{action:'add',links:$('links').value})};
+$('qstart').onclick=$('qgo').onclick=()=>control('queue',{action:'start'});
+$('qhold').onclick=()=>control('queue',{action:'hold',on:!d.queue.hold});
+$('qclear').onclick=()=>control('queue',{action:'clear'});
 $('toggle').onclick=()=>control(d&&d.state==='playing'?'pause':'resume',{});
 $('gear').onclick=()=>{const h=$('settings').hidden;$('settings').hidden=!h;$('gear').setAttribute('aria-expanded',h);if(h)refresh();else clearTimeout(timer)};
 $('login').onsubmit=e=>{e.preventDefault();act(async()=>{const r=await api('login',{user:$('user').value,password:$('pass').value});$('pass').value='';if(r[0]===200&&want)control(...want);return r})};
 $('auto').onchange=()=>{const v=$('auto').checked;act(()=>api('settings',{auto:v})).then(r=>{if(r===false)$('auto').checked=!v})};
+$('gapf').onsubmit=e=>{e.preventDefault();$('gap').blur();const v=Number($('gap').value);act(()=>api('settings',{gap:v})).then(r=>{if(r!==false)$('gaph').textContent='Zapisano: '+v+' s. Zmiana działa od następnej przerwy.'})};
 $('quality').onchange=()=>{const v=$('quality').value;$('quality').blur();act(()=>api('settings',{quality:v})).then(r=>{if(r===false)refresh()})};
 $('now').onclick=()=>act(()=>api('update',{}));
 $('out').onclick=()=>act(async()=>{await api('logout',{});return api('settings')});
