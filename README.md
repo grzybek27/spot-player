@@ -12,17 +12,13 @@ Kontener tylko odtwarza: nie nagrywa i nie zapisuje utworów do plików. Jedyne 
 
 ## Instalacja
 
-Repozytorium jest prywatne, więc najpierw skopiuj cały jego folder na hosta Proxmox (np. przez `git clone` z własnym tokenem albo `scp`). Potem w tym folderze, jako root:
+W konsoli hosta Proxmox, jako root:
 
 ```bash
-bash ct/spotify-player.sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/grzybek27/spot-player/main/ct/spotify-player.sh)"
 ```
 
-Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek:
-
-```bash
-NONINTERACTIVE=1 var_cpu=2 var_sound=0,0 bash ct/spotify-player.sh
-```
+Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz ustawienia na początku, np. `NONINTERACTIVE=1 var_cpu=2 var_sound=0,0 bash -c "$(curl ...)"`. Możesz też pobrać całe repozytorium i uruchomić `bash ct/spotify-player.sh`.
 
 | Zmienna | Domyślnie | Znaczenie |
 |---|---|---|
@@ -44,12 +40,7 @@ NONINTERACTIVE=1 var_cpu=2 var_sound=0,0 bash ct/spotify-player.sh
 
 ## Aktualizacja
 
-Kontener pobiera nowe wersje z tego repozytorium. Repozytorium jest prywatne, więc trzeba raz dać mu dostęp do odczytu:
-
-1. W konsoli kontenera wpisz `update --key`.
-2. Dodaj pokazany klucz w GitHubie: Settings → Deploy keys → Add deploy key, bez „Allow write access”.
-
-Potem w panelu, w Ustawieniach, włączysz automatyczne aktualizacje (co noc między 4:00 a 4:30, chyba że gra muzyka) albo klikniesz „Aktualizuj teraz”. Domyślnie są wyłączone. Jeśli nowa wersja się nie zainstaluje, wraca poprzednia.
+Kontener pobiera nowe wersje z tego repozytorium. W panelu, w Ustawieniach, włączysz automatyczne aktualizacje (co noc między 4:00 a 4:30, chyba że gra muzyka) albo klikniesz „Aktualizuj teraz”. Domyślnie są wyłączone. Jeśli nowa wersja się nie zainstaluje, wraca poprzednia.
 
 | Polecenie w kontenerze | Działanie |
 |---|---|
@@ -57,7 +48,9 @@ Potem w panelu, w Ustawieniach, włączysz automatyczne aktualizacje (co noc mi�
 | `update --check` | tylko sprawdza |
 | `update --log` | przebieg ostatnich aktualizacji |
 
-Z hosta: `bash ct/spotify-player.sh update <ID>` wgrywa wersję z tego folderu. Logowanie, hasło i głośność zostają. Inne repozytorium ustawisz wpisem `REPO=właściciel/nazwa` w `/etc/spotify-player.conf`.
+Z hosta: polecenie instalacji z dopiskiem `-- update <ID>`. Logowanie, hasło i głośność zostają.
+
+Inne repozytorium ustawisz wpisem `REPO=właściciel/nazwa` w `/etc/spotify-player.conf`. Jeśli jest prywatne, dodaj w nim klucz z `update --key` (Settings → Deploy keys, bez „Allow write access”).
 
 ## Logowanie
 

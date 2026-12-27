@@ -50,7 +50,6 @@ code{overflow-wrap:anywhere;font-size:12px}
 <label class="sw"><input type="checkbox" id="auto"><span>Automatyczne aktualizacje<small>Co noc około 4:00, z repozytorium. Gdy gra muzyka, czekają do następnej nocy.</small></span></label>
 <div class="row"><button class="main" id="now" type="button">Aktualizuj teraz</button><button class="text" id="out" type="button">Wyloguj</button></div>
 <p class="note" id="ver"></p><p class="note" id="upd" role="status"></p>
-<details class="note"><summary>Klucz dostępu do repozytorium</summary><p>Dodaj go w GitHubie: repozytorium → Settings → Deploy keys, bez prawa zapisu.</p><code id="key"></code></details>
 </div><p class="note err" id="err" role="alert"></p></section>
 </main><script>
 const $=i=>document.getElementById(i);let d=null,at=0;
@@ -75,7 +74,7 @@ async function api(p,b){const r=await fetch('api/'+p,b===undefined?{cache:'no-st
  const j=await r.json().catch(()=>({}));if(!r.ok&&r.status!==401)throw Error(j.error||'Błąd '+r.status);return[r.status,j]}
 function opts(s,j){const ok=s===200;$('opts').hidden=!ok;$('login').hidden=ok||j.password_set===false;$('nopass').hidden=ok||j.password_set!==false;clearTimeout(timer);
  if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';$('auto').checked=j.auto;$('now').disabled=run;
- $('ver').textContent=j.commit?'Zainstalowana wersja: '+j.commit:'';$('key').textContent=j.key;
+ $('ver').textContent=j.commit?'Zainstalowana wersja: '+j.commit:'';
  $('upd').className='note'+(u.state==='error'&&!run?' err':'');
  $('upd').textContent=run?'Trwa aktualizacja. Muzyka może na chwilę przerwać.':u.message?'Ostatnio ('+new Date(u.at).toLocaleString('pl')+'): '+u.message:'';
  if(run)timer=setTimeout(refresh,3000)}

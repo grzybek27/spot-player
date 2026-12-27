@@ -137,7 +137,7 @@ def settings():
     return {"auto": os.path.exists(os.path.join(FLAGS, "auto-update")),
             "waiting": os.path.exists(os.path.join(FLAGS, "update-now")),
             "commit": read_text(os.path.join(STATE, "commit")).strip()[:7],
-            "status": status, "key": read_text(os.path.join(STATE, "deploy-key.pub")).strip()}
+            "status": status}
 
 
 def set_flag(name, on):

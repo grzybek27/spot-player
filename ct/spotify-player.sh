@@ -2,8 +2,9 @@
 # Spotify Player: oficjalna aplikacja Spotify jako głośnik Connect (LXC dla Proxmox VE)
 # Styl skryptów community-scripts.org. Uruchom na HOŚCIE Proxmox jako root:
 #
-#   bash ct/spotify-player.sh                 instalacja z okienkami
-#   bash ct/spotify-player.sh update [CTID]   aktualizacja istniejącego kontenera
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/grzybek27/spot-player/main/ct/spotify-player.sh)"
+#   ... -- update [CTID]                      z tym dopiskiem: aktualizacja istniejącego kontenera
+#   bash ct/spotify-player.sh [update CTID]   z pobranego folderu
 #
 # Bez okienek: NONINTERACTIVE=1 i dowolne z:
 #   var_ctid var_hostname var_cpu var_ram var_disk var_storage var_bridge
@@ -15,8 +16,12 @@ APP="Spotify Player"
 TAG="spotify-player"
 BT="$APP: instalator LXC"
 NI="${NONINTERACTIVE:-0}"
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-INSTALLER="$ROOT_DIR/install/install.sh"
+REPO="${SPOTIFY_PLAYER_REPO:-grzybek27/spot-player}"
+# Przez bash -c "$(curl ...)" nie ma folderu skryptu: pliki pobiera fetch_source.
+ROOT_DIR=""
+if [[ -f "${BASH_SOURCE[0]:-}" ]]; then ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; fi
+COMMIT=""
+WORK=""
 CREATED=""
 
 YW=$'\033[33m'; GN=$'\033[1;92m'; RD=$'\033[01;31m'; BL=$'\033[36m'; BD=$'\033[1m'; CL=$'\033[m'
@@ -26,6 +31,7 @@ msg_error() { printf ' %s✖️ %s %s\n' "$RD" "$CL" "$1" >&2; }
 die()       { msg_error "$1"; exit 1; }
 on_exit() {
   local code=$?
+  if [[ -n "$WORK" ]]; then rm -rf "$WORK"; fi
   if [[ $code -ne 0 && -n "$CREATED" ]]; then
     msg_error "Instalacja przerwana, kontener $CREATED został. Usunięcie: pct stop $CREATED; pct destroy $CREATED"
   fi
@@ -144,8 +150,20 @@ wait_for_network() {
   die "Kontener $1 nie ma dostępu do internetu"
 }
 
+fetch_source() {
+  [[ -z "$ROOT_DIR" || ! -f "$ROOT_DIR/install/install.sh" ]] || return 0
+  msg_info "Pobieranie najnowszej wersji z github.com/$REPO"
+  COMMIT=$(curl -fsS --retry 2 -m 30 "https://github.com/$REPO.git/info/refs?service=git-upload-pack" | tr -d '\000' \
+    | sed -n 's#^[0-9a-f]\{4\}\([0-9a-f]\{40\}\) refs/heads/main$#\1#p') || true
+  [[ -n "$COMMIT" ]] || die "Nie mogę odczytać github.com/$REPO (brak sieci albo repozytorium jest prywatne)"
+  WORK=$(mktemp -d)
+  curl -fsSL --retry 2 -m 120 "https://github.com/$REPO/archive/$COMMIT.tar.gz" | tar -xz --strip-components=1 -C "$WORK" || die "Nie udało się pobrać plików"
+  ROOT_DIR="$WORK"
+  msg_ok "Pobrano wersję ${COMMIT:0:7}"
+}
+
 run_installer() {  # run_installer CTID install|update [karta] [urządzenie]
-  local pkg commit=""
+  local pkg commit="$COMMIT"
   pkg=$(mktemp)
   tar -C "$ROOT_DIR" -czf "$pkg" --owner=0 --group=0 ct install files README.md
   # Znany commit tylko z czystego repozytorium; bez niego kontener pobierze najnowszą wersję przy pierwszej aktualizacji.
@@ -185,8 +203,7 @@ do_install() {
   printf ' Zaloguj się do Spotify: %spct exec %s -- spotify-podglad%s\n' "$BD" "$CTID" "$CL"
   printf ' Potem puść coś:         %spct exec %s -- player play "link ze Spotify"%s\n' "$BD" "$CTID" "$CL"
   printf ' Panel:                  %shttp://%s:8080%s\n' "$BD" "$(pct exec "$CTID" -- hostname -I | awk '{print $1}')" "$CL"
-  printf ' Hasło do ustawień:      %spct exec %s -- player password%s\n' "$BD" "$CTID" "$CL"
-  printf ' Aktualizacje z repo:    %spct exec %s -- update --key%s\n\n' "$BD" "$CTID" "$CL"
+  printf ' Hasło do ustawień:      %spct exec %s -- player password%s\n\n' "$BD" "$CTID" "$CL"
 }
 
 our_cts() {
@@ -219,9 +236,9 @@ do_update() {
 
 [[ $EUID -eq 0 ]] || die "Uruchom jako root"
 command -v pct >/dev/null || die "Uruchom na hoście Proxmox VE. W konsoli kontenera wpisz: update"
-[[ -f "$INSTALLER" ]] || die "Brak pliku $INSTALLER. Pobierz całe repozytorium"
 [[ "$NI" == 1 || -t 0 ]] || die "Brak terminala. Ustaw NONINTERACTIVE=1"
 header_info
+fetch_source
 case "${1:-}" in
   update) do_update "${2:-}" ;;
   "")

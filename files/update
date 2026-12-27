@@ -2,7 +2,7 @@
 # Aktualizacja z konsoli kontenera: wpisz "update".
 #   update           nowe zmiany z repozytorium oraz nowe wersje Spotify i pakietów systemu
 #   update --check   tylko sprawdza, czy w repozytorium są zmiany
-#   update --key     klucz, który daje kontenerowi odczyt prywatnego repozytorium
+#   update --key     tylko dla prywatnego repozytorium: klucz do dodania w GitHubie
 #   update --log     przebieg ostatnich aktualizacji
 #   update --auto    dla systemd: nocna aktualizacja albo "Aktualizuj teraz" z panelu
 set -Eeuo pipefail
@@ -14,6 +14,7 @@ FLAGS=/var/lib/spotify-panel
 LOG="$STATE/update.log"
 REPO="$(sed -n 's/^REPO=//p' /etc/spotify-player.conf 2>/dev/null | tail -1)"
 REPO="${REPO:-grzybek27/spot-player}"
+export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="ssh -i $STATE/deploy-key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$APP/files/known_hosts"
 
 die() { echo "Błąd: $*" >&2; exit 1; }
@@ -37,7 +38,16 @@ show_key() {
   echo "Dodaj go na https://github.com/$REPO/settings/keys/new i nie zaznaczaj \"Allow write access\"."
 }
 
-remote_commit() { timeout 40 git ls-remote "git@github.com:$REPO.git" refs/heads/main 2>/dev/null | cut -f1; }
+URL=""
+REMOTE=""
+find_remote() {  # publiczne repozytorium bez logowania, a prywatne kluczem kontenera -> URL i REMOTE
+  local u
+  for u in "https://github.com/$REPO.git" "git@github.com:$REPO.git"; do
+    REMOTE="$(timeout 40 git ls-remote "$u" refs/heads/main 2>/dev/null | cut -f1 || true)"
+    if [[ -n "$REMOTE" ]]; then URL="$u"; return 0; fi
+  done
+  return 0
+}
 
 packages() {
   local before after
@@ -56,11 +66,11 @@ packages() {
 
 run_update() {
   local remote installed
-  remote="$(remote_commit || true)"
+  find_remote; remote="$REMOTE"
   installed="$(cat "$STATE/commit" 2>/dev/null || true)"
   if [[ -z "$remote" ]]; then
     packages
-    die "nie mam dostępu do repozytorium $REPO, zaktualizowałem tylko pakiety. Klucz pokaże: update --key"
+    die "nie mogę odczytać github.com/$REPO (brak sieci albo repozytorium jest prywatne), zaktualizowałem tylko pakiety"
   fi
   if [[ "$remote" == "$installed" ]]; then
     packages
@@ -73,7 +83,7 @@ run_update() {
   fi
   echo "Pobieram wersję ${remote:0:7}..."
   rm -rf "$APP.new"
-  timeout 120 git clone -q --depth 1 --branch main "git@github.com:$REPO.git" "$APP.new" || die "nie udało się pobrać repozytorium"
+  timeout 120 git clone -q --depth 1 --branch main "$URL" "$APP.new" || die "nie udało się pobrać repozytorium"
   remote="$(git -C "$APP.new" rev-parse HEAD)"
   bash -n "$APP.new/install/install.sh" || die "nowa wersja ma błąd w instalatorze, nic nie zmieniam"
   rm -rf "$APP.old"; mv "$APP" "$APP.old"; mv "$APP.new" "$APP"
@@ -116,8 +126,8 @@ main() {
     --log) cat "$LOG" 2>/dev/null || echo "Nie było jeszcze aktualizacji" ;;
     --key) show_key ;;
     --check)
-      local remote; remote="$(remote_commit || true)"
-      [[ -n "$remote" ]] || die "nie mam dostępu do repozytorium $REPO. Klucz pokaże: update --key"
+      local remote; find_remote; remote="$REMOTE"
+      [[ -n "$remote" ]] || die "nie mogę odczytać github.com/$REPO (brak sieci albo repozytorium jest prywatne)"
       if [[ "$remote" == "$(cat "$STATE/commit" 2>/dev/null || true)" ]]; then echo "Aktualne (${remote:0:7})"; else echo "Jest nowa wersja: ${remote:0:7}"; fi ;;
     "")
       exec 9>/run/spotify-update.lock
