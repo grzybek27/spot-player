@@ -11,7 +11,7 @@ Użycie:
   player pause                 wstrzymuje
   player next                  następny utwór
   player prev                  poprzedni utwór
-  player status                pokazuje, co gra: Gra, Pauza albo Zakończono
+  player status                wszystko o odtwarzaniu: utwór, kolejka, dźwięk, system
   player password              ustawia login i hasło do panelu
 Przykład:
   player play "https://open.spotify.com/track/ID"
@@ -48,6 +48,10 @@ if [ "$1" = password ]; then
   exit 0
 fi
 
+if [ "$1" = status ]; then  # działa też, gdy Spotify nie odpowiada
+  exec runuser -u spotify -- /usr/bin/python3 -I /opt/spotify-player/files/panel.py --status-full
+fi
+
 BUS=""
 for p in $(pgrep -u spotify -x spotify || true); do
   BUS="$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -1)"
@@ -80,7 +84,6 @@ case "$1" in
   pause) odtwarzacz Pause ;;
   next) systemctl stop spotify-single 2>/dev/null || true; rm -f /var/lib/spotify-panel/single; odtwarzacz Next ;;
   prev) systemctl stop spotify-single 2>/dev/null || true; rm -f /var/lib/spotify-panel/single; odtwarzacz Previous ;;
-  status) co_gra; exit 0 ;;
   *) pomoc >&2; exit 1 ;;
 esac
 sleep 1

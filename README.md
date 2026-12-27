@@ -39,7 +39,7 @@ Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz
 
 `http://<adres kontenera>:8080` pokazuje, co teraz gra. Podgląd widzi każdy w sieci domowej, a sterowanie i **Ustawienia** wymagają zalogowania (raz na 12 godzin). Żeby coś puścić, wklej link ze Spotify i kliknij **Play**. Login i hasło podajesz w okienku przy instalacji, a zmienisz je poleceniem `player password` w konsoli kontenera. Połączenie nie jest szyfrowane, więc nie wystawiaj panelu do internetu.
 
-Obok jest **kolejka** utworów z przerwą między nimi, np. na przygotowanie się do kolejnego układu tanecznego. W przerwie widać odliczanie; można je zatrzymać albo zacząć od razu. Długość przerwy (domyślnie 5 s, do 10 minut) zmienisz w Ustawieniach. Do kolejki wkleisz kilka linków do utworów naraz.
+Obok jest **kolejka** utworów z przerwą między nimi, np. na przygotowanie się do kolejnego układu tanecznego. W przerwie widać odliczanie; można je zatrzymać albo zacząć od razu. Długość przerwy (domyślnie 5 s, do 10 minut) zmienisz w Ustawieniach. Do kolejki wkleisz kilka linków naraz: do utworów, publicznych playlist i albumów. Z playlisty Spotify podaje pierwsze 100 utworów; resztę, tak jak utwory z playlisty prywatnej, zaznacz w Spotify, skopiuj i wklej.
 
 W Ustawieniach przełączysz też wyjście dźwięku: głośniki z tyłu serwera, słuchawki z przodu albo oba naraz. Panel pokazuje, które gniazdo jest zajęte. HDMI wybiera się przy instalacji.
 
@@ -80,7 +80,7 @@ player pause
 player play      # wznawia
 player next
 player prev
-player status    # Gra, Pauza albo Zakończono (po pojedynczym utworze)
+player status    # utwór, czas, kolejka, dźwięk, usługi i wersje
 ```
 
 Link skopiujesz w Spotify przez „Udostępnij”. Polecenie steruje tym urządzeniem, które jest teraz aktywne na koncie. Jeśli muzyka włącza się na telefonie, wybierz w nim raz ten kontener na liście urządzeń.

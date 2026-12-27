@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Panel "co teraz gra" i ustawienia aktualizacji. Dane z aplikacji Spotify przez MPRIS."""
-import base64, glob, hashlib, hmac, json, os, re, secrets, subprocess, sys, threading, time, urllib.parse, urllib.request
+import base64, glob, hashlib, hmac, json, os, re, secrets, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -41,7 +41,8 @@ def sound_running():
     return False
 
 
-def read_now():
+def read_now(more=None):
+    """Co gra. Do słownika more dopisuje resztę tego, co podaje Spotify (dla player status)."""
     now = dict(EMPTY)
     bus = bus_address()
     if not bus:
@@ -70,6 +71,11 @@ def read_now():
     cover, url = text("mpris:artUrl"), text("xesam:url")
     now["cover"] = cover if cover.startswith("https://i.scdn.co/") else ""
     now["url"] = url if url.startswith("https://open.spotify.com/") else ""
+    if more is not None:
+        for key in ("LoopStatus", "Shuffle", "Volume", "CanGoNext", "CanGoPrevious", "CanSeek",
+                    "xesam:albumArtist", "xesam:autoRating", "xesam:discNumber", "xesam:trackNumber"):
+            m = re.search(r'string "%s"\s+variant\s+(?:boolean|double|u?int32) (\S+)' % re.escape(key), out)
+            more[key] = m.group(1) if m else text(key)
     return now
 
 
@@ -84,10 +90,35 @@ def command(name, *args):
 
 LINK = re.compile(r"(?:https://open\.spotify\.com/(?:intl-[a-z-]+/)?|spotify:)(track|album|playlist|artist|episode|show)[/:]([A-Za-z0-9]{22})(?:[/?#].*)?")
 
+LIST_LIMIT, QUEUE_LIMIT = 100, 500
+
 
 def parse_link(link):
     m = LINK.fullmatch(link.strip())
     return "spotify:%s:%s" % m.groups() if m else None
+
+
+def track_list(uri):
+    """Utwory z playlisty albo albumu: (lista (uri, tytuł), ile pominięto, czy lista może być ucięta).
+
+    Publiczna strona Spotify podaje najwyżej LIST_LIMIT utworów. Prywatnych playlist nie pokazuje wcale (None).
+    """
+    request = urllib.request.Request("https://open.spotify.com/embed/%s/%s" % tuple(uri.split(":")[1:]),
+                                     headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as r:
+            page = r.read(5000000).decode("utf-8", "replace")
+        data = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+        rows = json.loads(data[1])["props"]["pageProps"]["state"]["data"]["entity"]["trackList"]
+        found = []
+        for row in rows:
+            link = parse_link(str(row.get("uri", "")))
+            if link and link.split(":")[1] in ("track", "episode") and row.get("isPlayable", True):
+                name = " – ".join(str(row[k]).replace("\xa0", " ") for k in ("title", "subtitle") if row.get(k))
+                found.append((link, name[:200]))
+        return found, len(rows) - len(found), len(rows) >= LIST_LIMIT
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def watch_token(value=None):
@@ -152,9 +183,9 @@ def finish(track):
     os.replace(path + ".part", path)
 
 
-def read_state():
+def read_state(more=None):
     """Jak read_now, ale odróżnia koniec utworu ("finished") od zwykłej pauzy."""
-    now = read_now()
+    now = read_now(more)
     if now["state"] == "paused":
         try:
             end = json.loads(read_text(os.path.join(FLAGS, "finished")) or "{}")
@@ -165,8 +196,151 @@ def read_state():
     return now
 
 
-def print_status():
-    now = read_state()
+def clock(seconds):
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02}:{rest % 60:02}" if hours else f"{rest // 60}:{rest % 60:02}"
+
+
+def ago(seconds):
+    minutes = int(seconds) // 60
+    days, hours = minutes // 1440, minutes % 1440 // 60
+    return f"{days} d {hours} h" if days else f"{hours} h {minutes % 60} min" if hours else f"{minutes} min"
+
+
+def output_of(*args):
+    try:
+        return subprocess.run(args, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}, capture_output=True,
+                              text=True, errors="replace", timeout=5).stdout
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+def section(name, rows):
+    """Wypisuje niepuste wiersze; bez znaków sterujących, bo tytuły pochodzą z zewnątrz."""
+    rows = [(k, re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(v))) for k, v in rows if v not in ("", None)]
+    if rows:
+        print(f"\n{name}")
+        for key, value in rows:
+            print(f"  {key + ':':<21}{value}")
+
+
+def status_track(now, more):
+    if not now["title"]:
+        return
+    length, position = now["length"], min(now["position"], now["length"] or now["position"])
+    time_row = clock(position)
+    if length:
+        time_row += f" z {clock(length)} ({position / length:.0%}), zostało {clock(length - position)}"
+    rating = more.get("xesam:autoRating")
+    section("Utwór", [
+        ("Tytuł", now["title"]), ("Wykonawca", now["artist"]), ("Album", now["album"]),
+        ("Wykonawca albumu", more.get("xesam:albumArtist")),
+        ("Numer na płycie", more.get("xesam:trackNumber")), ("Płyta", more.get("xesam:discNumber")),
+        ("Popularność", f"{float(rating):.0%}" if rating else ""), ("Czas", time_row),
+        ("Link", now["url"]), ("URI", parse_link(now["url"]) or ""), ("Okładka", now["cover"])])
+
+
+def status_playback(now, more):
+    yes = {"true": "tak", "false": "nie"}
+    where = ""
+    if now["state"] == "playing":
+        where = "karta serwera" if now["sound"] else "inne urządzenie (np. telefon), karta serwera nic nie odbiera"
+    volume = more.get("Volume")
+    section("Odtwarzanie", [
+        ("Gra na", where), ("Losowo", yes.get(more.get("Shuffle"))),
+        ("Powtarzanie", {"None": "wyłączone", "Track": "utwór", "Playlist": "cała lista"}.get(more.get("LoopStatus"))),
+        ("Głośność w Spotify", f"{float(volume):.0%}" if volume else ""),
+        ("Można: następny", yes.get(more.get("CanGoNext"))), ("Można: poprzedni", yes.get(more.get("CanGoPrevious"))),
+        ("Można: przewijać", yes.get(more.get("CanSeek")))])
+
+
+def status_queue():
+    rows = [("Przerwa", f"{gap()} s")]
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/now", timeout=5) as r:
+            q = json.loads(r.read())["queue"]
+        state = {"idle": "nie gra", "playing": "gra", "break": "przerwa"}[q["state"]]
+        if q["state"] == "break":
+            state += ", czeka na wznowienie" if q["hold"] else f", następny za {clock(q['left'] + 0.99)}"
+        rows = [("Stan", state), ("Utworów", len(q["items"]))] + rows
+        rows += [(f"{n}.", i["title"] or "(bez tytułu)") for n, i in enumerate(q["items"][:5], 1)]
+        if len(q["items"]) > 5:
+            rows.append(("...", f"i jeszcze {len(q['items']) - 5}"))
+    except (OSError, ValueError, KeyError, TypeError):
+        rows.insert(0, ("Stan", "nieznany, panel nie odpowiada"))
+    section("Kolejka", rows)
+
+
+def status_sound():
+    m = re.search(r"^SOUND=(\d+),(\d+)", read_text("/etc/spotify-player.conf"), re.M)
+    card, device = m.groups() if m else ("0", "0")
+    name = re.search(r"^ *%s \[.*?\]: \S+ - (.+)$" % card, read_text("/proc/asound/cards"), re.M)
+    pcm = f"/proc/asound/card{card}/pcm{device}p/sub0/"
+    params = dict(re.findall(r"^(\w+): (\S+)", read_text(pcm + "hw_params"), re.M))
+    running = read_text(pcm + "status").startswith("state: RUNNING")
+    now = outputs()
+    rows = [("Karta", f"{name.group(1) if name else 'nie znaleziono'} ({card},{device})"),
+            ("Stan karty", "odbiera dźwięk" if running else "bezczynna")]
+    if params.get("rate"):
+        rows.append(("Format", f"{params.get('format')}, {int(params['rate']) / 1000:g} kHz, kanały: {params.get('channels')}"))
+    rows.append(("Wyjście", OUTPUTS[now["output"]][0] if now["output"] else ""))
+    for jack in now["outputs"]:
+        if jack["plugged"] is not None:
+            rows.append(("Gniazdo z tyłu" if jack["id"] == "speakers" else "Gniazdo z przodu",
+                         "coś podłączone" if jack["plugged"] else "nic nie wykryto"))
+    for control, label in (("Master", "Głośność główna"), ("Front", "Głośność z tyłu"), ("Headphone", "Głośność z przodu")):
+        m = re.search(r"\[(\d+%)\].*\[(on|off)\]", amixer("sget", control))
+        rows.append((label, m.group(1) + (" (wyciszone)" if m.group(2) == "off" else "") if m else ""))
+    rows.append(("Ustawiona jakość", {"lossless": "bezstratna", "very_high": "bardzo wysoka", "high": "wysoka",
+                                      "auto": "automatyczna"}[quality()]))
+    section("Dźwięk", rows)
+
+
+def status_system():
+    services = {"spotify-player": "Spotify", "spotify-sound": "Dźwięk", "spotify-screen": "Ekran", "spotify-panel": "Panel"}
+    rows = []
+    for block in output_of("systemctl", "show", "-p", "Id,ActiveState,ActiveEnterTimestampMonotonic,MemoryCurrent",
+                           *services).split("\n\n"):
+        unit = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        label = services.get(unit.get("Id", "").removesuffix(".service"))
+        if not label:
+            continue
+        value = "nie działa"
+        if unit.get("ActiveState") == "active":
+            value = "działa od " + ago(time.monotonic() - int(unit.get("ActiveEnterTimestampMonotonic") or 0) / 1e6)
+            if unit.get("MemoryCurrent", "").isdigit():
+                value += f", pamięć {int(unit['MemoryCurrent']) // 1048576} MB"
+        rows.append(("Usługa " + label, value))
+    version = re.sub(r"^\d+:|\.g[0-9a-f]+$", "", output_of("dpkg-query", "-W", "-f=${Version}", "spotify-client"))
+    conf, address = settings(), output_of("hostname", "-I").split()
+    disk, status = shutil.disk_usage("/"), conf["status"]
+    last = status.get("message", "")
+    if last and isinstance(status.get("at"), (int, float)):
+        last += time.strftime(" (%Y-%m-%d %H:%M)", time.localtime(status["at"] / 1000 if status["at"] > 1e11 else status["at"]))
+    section("System", rows + [
+        ("Wersja Spotify", version), ("Wersja kontenera", conf["commit"]),
+        ("Aktualizacje", "automatyczne" if conf["auto"] else "ręczne"), ("Ostatnia aktualizacja", last),
+        ("Panel", f"http://{address[0]}:{PORT}" if address else ""),
+        ("Hasło do panelu", "ustawione" if os.path.exists(os.path.join(STATE, "password")) else "brak, ustaw: player password"),
+        ("Wolne miejsce", f"{disk.free / 1e9:.1f} z {disk.total / 1e9:.1f} GB")])
+
+
+def print_status(full=False):
+    more = {}
+    now = read_state(more)
+    if full:
+        labels = {"playing": "Gra", "paused": "Pauza", "finished": "Zakończono", "stopped": "Nic nie gra"}
+        name = " - ".join(x for x in (now["artist"], now["title"]) if x)
+        head = labels.get(now["state"], "Spotify nie działa (systemctl status spotify-player)")
+        print(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", f"{head}: {name}" if name else head))
+        status_track(now, more)
+        if now["state"] != "offline":
+            status_playback(now, more)
+        status_queue()
+        status_sound()
+        status_system()
+        sys.exit(1 if now["state"] == "offline" else 0)
     label = {"playing": "Gra", "paused": "Pauza", "finished": "Zakończono", "stopped": "Zatrzymane"}.get(now["state"])
     if not label:
         sys.exit("Błąd: Spotify nie działa (systemctl status spotify-player)")
@@ -230,12 +404,15 @@ class Queue:
             return {"state": self.state, "left": left, "hold": self.hold,
                     "items": [{"id": i["id"], "title": i["title"]} for i in self.items]}
 
-    def add(self, uris):
-        new = [{"id": secrets.token_hex(4), "uri": u, "title": ""} for u in uris]
+    def add(self, tracks):
+        """Dopisuje pary (uri, tytuł); zwraca, ile się zmieściło. Brakujące tytuły dociąga w tle."""
+        new = [{"id": secrets.token_hex(4), "uri": u, "title": t} for u, t in tracks]
         with self.lock:
-            self.items += new[:max(0, 500 - len(self.items))]
+            new = new[:max(0, QUEUE_LIMIT - len(self.items))]
+            self.items += new
             self.save()
-        threading.Thread(target=self.fill_titles, args=(new,), daemon=True).start()
+        threading.Thread(target=self.fill_titles, args=([i for i in new if not i["title"]],), daemon=True).start()
+        return len(new)
 
     def fill_titles(self, new):
         for item in new:
@@ -339,7 +516,6 @@ def set_login():
         sys.exit("Błąd: hasło musi mieć co najmniej 8 znaków")
     salt = secrets.token_bytes(16)
     path = os.path.join(STATE, "password")
-    import shutil
     with open(path + ".part", "w") as f:
         f.write(":".join((user, base64.b64encode(salt).decode(), base64.b64encode(password_hash(password, salt)).decode())))
     shutil.chown(path + ".part", "root", "spotify")
@@ -548,10 +724,31 @@ class Handler(BaseHTTPRequestHandler):
             if action == "add":
                 words = str(data.get("links", "")).split()
                 uris = [parse_link(w) for w in words]
-                if not uris or not all(u and u.split(":")[1] in ("track", "episode") for u in uris):
-                    return self.json(400, {"error": "Do kolejki dodasz linki do utworów. Z playlisty: zaznacz w Spotify "
-                                                    "wszystkie utwory, skopiuj je i wklej tutaj."})
-                queue.add(uris)
+                kinds = [u.split(":")[1] if u else "" for u in uris]
+                if not uris or not set(kinds) <= {"track", "episode", "playlist", "album"}:
+                    return self.json(400, {"error": "Do kolejki dodasz linki do utworów, playlist i albumów."})
+                if kinds.count("playlist") + kinds.count("album") > 10:
+                    return self.json(400, {"error": "Naraz dodasz najwyżej 10 playlist lub albumów."})
+                tracks, skipped, cut = [], 0, False
+                for uri, kind in zip(uris, kinds):
+                    if kind in ("track", "episode"):
+                        tracks.append((uri, ""))
+                        continue
+                    result = track_list(uri)
+                    if not result or not result[0]:
+                        return self.json(400, {"error": "Nie udało się wczytać utworów z linku. Jeśli playlista jest prywatna, ustaw ją "
+                                                        "w Spotify jako publiczną albo zaznacz w niej wszystkie utwory, skopiuj je i wklej tutaj."})
+                    tracks += result[0]
+                    skipped, cut = skipped + result[1], cut or result[2]
+                added, notes = queue.add(tracks), []
+                if cut:
+                    notes.append(f"Spotify podaje tylko pierwsze {LIST_LIMIT} utworów z playlisty. Jeśli jest dłuższa, "
+                                 "zaznacz w Spotify pozostałe utwory, skopiuj je i wklej tutaj.")
+                if skipped:
+                    notes.append(f"Pominięte, bo niedostępne: {skipped}.")
+                if added < len(tracks):
+                    notes.append(f"Kolejka mieści {QUEUE_LIMIT} utworów, nie zmieściło się: {len(tracks) - added}.")
+                return self.json(200, {"note": " ".join(notes)})
             elif action == "start":
                 queue.start()
             elif action == "hold":
@@ -608,6 +805,8 @@ if __name__ == "__main__":
             single()
     elif sys.argv[1:] == ["--status"]:
         print_status()
+    elif sys.argv[1:] == ["--status-full"]:
+        print_status(full=True)
     elif sys.argv[1:] == ["--single"]:
         single()
     elif sys.argv[1:2] == ["--play"] and len(sys.argv) == 3:

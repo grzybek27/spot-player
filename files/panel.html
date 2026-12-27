@@ -78,7 +78,7 @@ code{overflow-wrap:anywhere;font-size:12px}
 <div id="brk" hidden><p id="cnt" role="timer"></p><div class="row"><button class="main" id="qgo" type="button">Zacznij teraz</button><button id="qhold" type="button">Zatrzymaj odliczanie</button></div></div>
 <ol id="qlist"></ol><p class="note" id="qempty">Kolejka jest pusta.</p>
 <div class="row"><button class="main" id="qstart" type="button">Graj kolejkę</button><button class="text" id="qclear" type="button">Wyczyść</button></div>
-<form id="qadd"><textarea id="links" rows="3" spellcheck="false" aria-label="Linki do utworów" placeholder="Wklej linki do utworów, może być kilka naraz" required></textarea><button>Dodaj do kolejki</button></form>
+<form id="qadd"><textarea id="links" rows="3" spellcheck="false" aria-label="Linki do utworów, playlist lub albumów" placeholder="Wklej linki do utworów, playlisty lub albumu" required></textarea><button id="qsend">Dodaj do kolejki</button></form><p class="note" id="qnote" role="status"></p>
 </aside></div><script>
 const $=i=>document.getElementById(i);let d=null,at=0;
 const t=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
@@ -127,12 +127,12 @@ async function act(f){$('err').textContent='';try{const r=await f();if(r)opts(..
 async function refresh(){if(await act(()=>api('settings'))===false)timer=setTimeout(refresh,3000)}
 let want=null;
 function perr(s){$('perr').textContent=s;$('perr').hidden=!s}
-async function control(p,b){perr('');try{const[s]=await api(p,b);
+async function control(p,b){perr('');if(p==='queue')$('qnote').textContent='';try{const[s,j]=await api(p,b);
   if(s===401){want=[p,b];if($('settings').hidden)$('gear').click();perr('Zaloguj się, a polecenie wykona się samo.');return}
-  want=null;if(p==='play')$('url').value='';if(b.action==='add')$('links').value='';setTimeout(load,p==='play'?1500:400)}
+  want=null;if(p==='play')$('url').value='';if(b.action==='add'){$('links').value='';$('qnote').textContent=j.note||''}setTimeout(load,p==='play'?1500:400)}
  catch(e){perr(e instanceof TypeError?'Brak połączenia z kontenerem':e.message)}}
 $('play').onsubmit=e=>{e.preventDefault();control('play',{link:$('url').value})};
-$('qadd').onsubmit=e=>{e.preventDefault();control('queue',{action:'add',links:$('links').value})};
+$('qadd').onsubmit=async e=>{e.preventDefault();const b=$('qsend');b.disabled=true;b.textContent='Dodaję...';await control('queue',{action:'add',links:$('links').value});b.disabled=false;b.textContent='Dodaj do kolejki'};
 $('qstart').onclick=$('qgo').onclick=()=>control('queue',{action:'start'});
 $('qhold').onclick=()=>control('queue',{action:'hold',on:!d.queue.hold});
 $('qclear').onclick=()=>control('queue',{action:'clear'});
