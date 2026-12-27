@@ -108,18 +108,50 @@ def play(uri):
         command("Play")
 
 
+def finish(track):
+    """Wstrzymuje i zapamiętuje, który utwór dobiegł końca (oraz na czym stoi teraz Spotify)."""
+    command("Pause")
+    time.sleep(0.5)
+    now = read_now()
+    path = os.path.join(FLAGS, "finished")
+    with open(path + ".part", "w", encoding="utf-8") as f:
+        json.dump({"track": track, "url": now["url"], "position": now["position"]}, f)
+    os.replace(path + ".part", path)
+
+
+def read_state():
+    """Jak read_now, ale odróżnia koniec utworu ("finished") od zwykłej pauzy."""
+    now = read_now()
+    if now["state"] == "paused":
+        try:
+            end = json.loads(read_text(os.path.join(FLAGS, "finished")) or "{}")
+            if end and end["url"] == now["url"] and abs(end["position"] - now["position"]) < 1:
+                return dict(end["track"], state="finished", position=end["track"]["length"], sound=False)
+        except (ValueError, KeyError, TypeError):
+            pass
+    return now
+
+
+def print_status():
+    now = read_state()
+    label = {"playing": "Gra", "paused": "Pauza", "finished": "Zakończono", "stopped": "Zatrzymane"}.get(now["state"])
+    if not label:
+        sys.exit("Błąd: Spotify nie działa (systemctl status spotify-player)")
+    print(f"{label}: {now['artist']} - {now['title']}" if now["title"] else f"{label}: (brak utworu)")
+
+
 def single():
     """Po puszczeniu jednego utworu: wstrzymuje na jego końcu. Kończy pracę, gdy ktoś wybierze coś innego."""
     now = read_now()
-    url, left = now["url"], now["length"] - now["position"]
+    track, url, left = now, now["url"], now["length"] - now["position"]
     while now["state"] != "offline":
         if now["url"] != url:
             if left <= 13:  # utwór się skończył (także przy przenikaniu do 12 s), a nie zmienił go człowiek
-                command("Pause")
+                finish(track)
             return
-        left = now["length"] - now["position"]
+        track, left = now, now["length"] - now["position"]
         if now["state"] == "playing" and now["length"] and left <= 0.4:
-            command("Pause")
+            finish(track)
             return
         time.sleep(1 if now["state"] != "playing" else min(1, max(0.05, left - 0.4)))
         now = read_now()
@@ -133,7 +165,7 @@ def now_playing():
     global cached, cached_at
     with lock:
         if cached is None or time.monotonic() - cached_at > 1:
-            cached, cached_at = read_now(), time.monotonic()
+            cached, cached_at = read_state(), time.monotonic()
         age = time.monotonic() - cached_at
         return dict(cached, position=cached["position"] + (age if cached["state"] == "playing" else 0))
 
@@ -362,6 +394,8 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--new-password"]:
         new_password()
+    elif sys.argv[1:] == ["--status"]:
+        print_status()
     elif sys.argv[1:] == ["--single"]:
         single()
     elif sys.argv[1:2] == ["--play"] and len(sys.argv) == 3:

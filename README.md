@@ -77,7 +77,7 @@ player pause
 player play      # wznawia
 player next
 player prev
-player status
+player status    # Gra, Pauza albo Zakończono (po pojedynczym utworze)
 ```
 
 Link skopiujesz w Spotify przez „Udostępnij”. Polecenie steruje tym urządzeniem, które jest teraz aktywne na koncie. Jeśli muzyka włącza się na telefonie, wybierz w nim raz ten kontener na liście urządzeń.

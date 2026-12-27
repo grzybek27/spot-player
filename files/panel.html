@@ -66,7 +66,7 @@ function tick(){if(!d||!d.title)return;let p=d.position+(d.state==='playing'?(pe
  if(d.length)p=Math.min(p,d.length);$('pos').textContent=t(p);$('len').textContent=d.length?t(d.length):'';
  $('fill').style.width=(d.length?p/d.length*100:0)+'%'}
 function show(){const on=d.state==='playing';
- $('state').textContent={playing:'Teraz gra',paused:'Pauza',stopped:'Nic nie gra',offline:'Spotify nie działa'}[d.state];
+ $('state').textContent={playing:'Teraz gra',paused:'Pauza',finished:'Zakończono',stopped:'Nic nie gra',offline:'Spotify nie działa'}[d.state];
  $('state').className=on?'on':'';$('track').hidden=!d.title;
  $('title').textContent=d.title;$('artist').textContent=d.artist;$('album').textContent=d.album;
  $('cover').hidden=!d.cover;if(d.cover&&$('cover').getAttribute('src')!==d.cover)$('cover').src=d.cover;
