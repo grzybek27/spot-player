@@ -361,7 +361,7 @@ def status_playback(now, more):
 
 
 def status_queue():
-    rows = [("Przerwa", f"{gap()} s")]
+    rows = [("Przerwa", f"{gap()} s, " + ("po każdym utworze" if breaks() else "tylko w kolejce"))]
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/now", timeout=5) as r:
             q = json.loads(r.read())["queue"]
@@ -492,7 +492,7 @@ class Queue:
     def __init__(self):
         self.lock, self.playing = threading.RLock(), threading.Lock()
         self.run, self.state, self.until, self.hold, self.go = 0, "idle", 0.0, False, False
-        self.last = None
+        self.last, self.again = None, False
         try:
             self.items = json.loads(read_text(os.path.join(FLAGS, "queue.json")) or "[]")
         except ValueError:
@@ -570,8 +570,11 @@ class Queue:
     def repeat(self):
         """W przerwie: ostatni utwór jeszcze raz, a potem kolejka idzie dalej."""
         with self.lock:
-            if self.state != "break" or not self.last:
+            if self.state != "break":
                 return False
+            if not self.last:  # przerwa poza kolejką
+                self.again = self.go = True
+                return True
             if not self.go:
                 self.items.insert(0, self.last)
                 self.go = True
@@ -604,26 +607,94 @@ class Queue:
                     self.state = "idle"
                     return
                 self.state, self.hold, self.go, self.until = "break", False, False, time.monotonic() + gap()
-            token, began, playing = watch_token(), time.monotonic(), 0
-            while True:
+            if not self.wait(run):
+                return
+
+    def wait(self, run):
+        """Czeka do końca przerwy. False, gdy w tym czasie puszczono coś innego."""
+        token, began, playing = watch_token(), time.monotonic(), 0
+        while True:
+            with self.lock:
+                if run != self.run:
+                    return False
+                if self.go or (not self.hold and time.monotonic() >= self.until):
+                    return True
+                if self.hold:
+                    self.until = time.monotonic() + gap()
+            # Po zatrzymaniu Spotify jeszcze chwilę zgłasza "gra", więc liczy się dopiero granie przez ok. sekundę.
+            playing = playing + 1 if read_now()["state"] == "playing" else 0
+            if playing and time.monotonic() - began < 2:
+                command("Pause")
+                playing = 0
+            if watch_token() != token or playing >= 5:  # w przerwie puszczono coś innego
                 with self.lock:
-                    if run != self.run:
-                        return
-                    if self.go or (not self.hold and time.monotonic() >= self.until):
-                        break
-                    if self.hold:
-                        self.until = time.monotonic() + gap()
-                # Po zatrzymaniu Spotify jeszcze chwilę zgłasza "gra", więc liczy się dopiero granie przez ok. sekundę.
-                playing = playing + 1 if read_now()["state"] == "playing" else 0
-                if playing and time.monotonic() - began < 2:
-                    command("Pause")
-                    playing = 0
-                if watch_token() != token or playing >= 5:  # w przerwie puszczono coś innego
-                    with self.lock:
-                        if run == self.run:
-                            self.state = "idle"
-                    return
-                time.sleep(0.2)
+                    if run == self.run:
+                        self.state = "idle"
+                return False
+            time.sleep(0.2)
+
+    def follow(self):
+        """Przerwy także poza kolejką: gdy muzykę puszczono z telefonu albo playlistę przez Play."""
+        last, left, pause = None, 0, 1
+        while True:
+            time.sleep(pause)
+            pause = 1
+            try:
+                if self.state != "idle" or not gap() or not breaks():
+                    last = None
+                    continue
+                now = read_now()
+                here = now["state"] == "playing" and now["sound"]  # tylko muzyka z tego serwera
+                now_left = now["length"] - now["position"]
+                ended = here and now["length"] and now_left <= 0.4
+                if last and here and now["url"] != last["url"]:
+                    ended = left <= 13  # koniec, także przy przenikaniu do 12 s, a nie zmiana w środku utworu
+                    last = last if ended else now
+                if ended and not single_running():
+                    self.between(last or now)
+                    last = None
+                    continue
+                last, left = (now, now_left) if here else (None, 0)
+                if here:
+                    pause = min(1, max(0.05, now_left - 0.4))
+            except (subprocess.SubprocessError, OSError):
+                last = None
+
+    def between(self, track):
+        with self.lock:
+            if self.state != "idle":
+                return
+            self.run += 1
+            run = self.run
+            self.state, self.hold, self.go, self.until = "break", False, False, time.monotonic() + gap()
+            self.last, self.again = None, False
+        command("Pause")
+        if not self.wait(run):
+            return
+        more = {}
+        now = read_now(more)
+        with self.lock:
+            if run != self.run:
+                return
+            self.state = "idle"
+        same = now["url"] == track["url"]
+        if same and not self.again and more.get("LoopStatus") != "Track":
+            command("Next")
+        elif self.again and not same:
+            command("Previous")
+            command("Play")
+        else:
+            restart()
+
+
+def breaks():
+    """Czy robić przerwy także poza kolejką (domyślnie tak)."""
+    return not os.path.exists(os.path.join(FLAGS, "queue-only"))
+
+
+def single_running():
+    """Czy działa strażnik pojedynczego utworu: wtedy po utworze ma być koniec, a nie przerwa."""
+    return bool(output_of("pgrep", "-f", r"panel\.py --(single|play-watch)"))
 
 
 def gap():
@@ -771,7 +842,7 @@ def settings():
     return {"auto": os.path.exists(os.path.join(FLAGS, "auto-update")),
             "waiting": os.path.exists(os.path.join(FLAGS, "update-now")),
             "commit": read_text(os.path.join(STATE, "commit")).strip()[:7],
-            "status": status, "quality": quality(), "gap": gap(),
+            "status": status, "quality": quality(), "gap": gap(), "breaks": breaks(),
             "name": player_name() or socket.gethostname(), **outputs()}
 
 
@@ -842,6 +913,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, {}, "panel=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
         if self.path == "/api/settings" and isinstance(data.get("auto"), bool):
             set_flag("auto-update", data["auto"])
+            return self.json(200, settings())
+        if self.path == "/api/settings" and isinstance(data.get("breaks"), bool):
+            set_flag("queue-only", not data["breaks"])
             return self.json(200, settings())
         if self.path == "/api/settings" and data.get("output") in list(OUTPUTS):
             with open(os.path.join(FLAGS, "output"), "w") as f:
@@ -992,4 +1066,5 @@ if __name__ == "__main__":
             apply_output(read_text(os.path.join(FLAGS, "output")))
     else:
         queue = Queue()
+        threading.Thread(target=queue.follow, daemon=True).start()
         ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
