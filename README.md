@@ -29,6 +29,7 @@ Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz
 | `var_disk` | `12` | dysk w GiB |
 | `var_storage` | magazyn z największą ilością miejsca | gdzie utworzyć dysk |
 | `var_bridge` | `vmbr0` | mostek sieciowy |
+| `var_login`, `var_password` | `admin`, brak | konto do panelu; hasło co najmniej 8 znaków |
 | `var_net` | `dhcp` | albo stały adres, np. `192.168.1.50/24` |
 | `var_gateway` | brak | brama, wymagana przy stałym adresie |
 | `var_onboot` | `1` | uruchamianie razem z serwerem |
@@ -36,7 +37,7 @@ Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz
 
 ## Panel
 
-`http://<adres kontenera>:8080` pokazuje, co teraz gra. Podgląd widzi każdy w sieci domowej, a **Ustawienia** wymagają hasła. Nowe hasło wypisze `player password` w konsoli kontenera. Połączenie nie jest szyfrowane, więc nie wystawiaj panelu do internetu.
+`http://<adres kontenera>:8080` pokazuje, co teraz gra. Podgląd widzi każdy w sieci domowej, a sterowanie i **Ustawienia** wymagają zalogowania (raz na 12 godzin). Żeby coś puścić, wklej link ze Spotify i kliknij **Play**. Login i hasło podajesz w okienku przy instalacji, a zmienisz je poleceniem `player password` w konsoli kontenera. Połączenie nie jest szyfrowane, więc nie wystawiaj panelu do internetu.
 
 W Ustawieniach przełączysz też wyjście dźwięku: głośniki z tyłu serwera, słuchawki z przodu albo oba naraz. Panel pokazuje, które gniazdo jest zajęte. HDMI wybiera się przy instalacji.
 

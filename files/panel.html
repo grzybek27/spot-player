@@ -25,10 +25,11 @@ button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
 button.main{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:600}
 button.text{background:none;border:0;padding:0;color:var(--acc);text-decoration:underline;font-size:13px}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#play{margin-top:16px}
 #settings{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 h2{margin:0 0 12px;font-size:18px}
 form,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-form input{flex:1;min-width:0}
+form input{flex:1;min-width:0}#login input{flex:1 1 100%}
 label.sw{display:flex;gap:10px;align-items:flex-start;margin-bottom:14px;cursor:pointer}
 label.sw input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--acc);flex:none}
 .pick{display:block;margin-bottom:8px;font-weight:600}select{width:100%}
@@ -46,10 +47,12 @@ code{overflow-wrap:anywhere;font-size:12px}
 <div id="bar"><div id="fill"></div></div>
 <div id="time"><span id="pos"></span><span id="len"></span></div>
 </div>
+<form id="play"><input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Link ze Spotify" placeholder="Wklej link ze Spotify" required><button class="main">Play</button><button type="button" id="toggle" hidden>Pauza</button></form>
+<p class="note err" id="perr" role="alert" hidden></p>
 <footer><span id="sound"></span><a id="link" target="_blank" rel="noopener noreferrer" hidden>Otwórz w Spotify</a><button class="text" id="gear" type="button" aria-expanded="false" aria-controls="settings">Ustawienia</button></footer>
 <section id="settings" hidden><h2>Ustawienia</h2>
-<p id="nopass" hidden>Najpierw ustaw hasło. W konsoli kontenera wpisz: <code>player password</code></p>
-<form id="login" hidden><input id="pass" type="password" autocomplete="current-password" aria-label="Hasło do ustawień" placeholder="Hasło do ustawień" required><button class="main">Zaloguj</button></form>
+<p id="nopass" hidden>Panel nie ma jeszcze konta. W konsoli kontenera wpisz: <code>player password</code></p>
+<form id="login" hidden><input id="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Login" placeholder="Login" required><input id="pass" type="password" autocomplete="current-password" aria-label="Hasło" placeholder="Hasło" required><button class="main">Zaloguj</button></form>
 <div id="opts" hidden>
 <fieldset id="outs" hidden><legend>Wyjście dźwięku</legend></fieldset>
 <label class="pick" for="quality">Jakość</label>
@@ -67,16 +70,17 @@ function tick(){if(!d||!d.title)return;let p=d.position+(d.state==='playing'?(pe
  $('fill').style.width=(d.length?p/d.length*100:0)+'%'}
 function show(){const on=d.state==='playing';
  $('state').textContent={playing:'Teraz gra',paused:'Pauza',finished:'Zakończono',stopped:'Nic nie gra',offline:'Spotify nie działa'}[d.state];
- $('state').className=on?'on':'';$('track').hidden=!d.title;
+ $('state').className=on?'on':'';$('toggle').hidden=!d.title;$('toggle').textContent=on?'Pauza':d.state==='finished'?'Od początku':'Wznów';$('track').hidden=!d.title;
  $('title').textContent=d.title;$('artist').textContent=d.artist;$('album').textContent=d.album;
  $('cover').hidden=!d.cover;if(d.cover&&$('cover').getAttribute('src')!==d.cover)$('cover').src=d.cover;
  $('cover').alt=d.album?'Okładka: '+d.album:'';
  $('link').hidden=!d.url;if(d.url)$('link').href=d.url;
  $('sound').textContent=on?(d.sound?'Dźwięk: karta serwera':'Dźwięk: inne urządzenie'):'';
  document.title=on&&d.title?d.title+' - '+d.artist:'Co teraz gra';tick()}
-async function load(){try{const r=await fetch('api/now',{cache:'no-store'});if(!r.ok)throw 0;d=await r.json();at=performance.now();show()}
+let poll=0;
+async function load(){clearTimeout(poll);try{const r=await fetch('api/now',{cache:'no-store'});if(!r.ok)throw 0;d=await r.json();at=performance.now();show()}
  catch(e){d=null;$('state').className='';$('state').textContent='Brak połączenia z kontenerem'}
- setTimeout(load,document.hidden?10000:2000)}
+ poll=setTimeout(load,document.hidden?10000:2000)}
 let timer=0;
 function outs(j){const l=j.outputs||[];$('outs').hidden=!l.length;
  for(const o of l){let i=$('out-'+o.id);
@@ -94,8 +98,16 @@ function opts(s,j){const ok=s===200;$('opts').hidden=!ok;$('login').hidden=ok||j
  timer=setTimeout(refresh,run?3000:5000)}
 async function act(f){$('err').textContent='';try{const r=await f();if(r)opts(...r)}catch(e){$('err').textContent=e instanceof TypeError?'Brak połączenia z kontenerem':e.message;return false}}
 async function refresh(){if(await act(()=>api('settings'))===false)timer=setTimeout(refresh,3000)}
+let want=null;
+function perr(s){$('perr').textContent=s;$('perr').hidden=!s}
+async function control(p,b){perr('');try{const[s]=await api(p,b);
+  if(s===401){want=[p,b];if($('settings').hidden)$('gear').click();perr('Zaloguj się, a polecenie wykona się samo.');return}
+  want=null;if(p==='play')$('url').value='';setTimeout(load,p==='play'?1500:400)}
+ catch(e){perr(e instanceof TypeError?'Brak połączenia z kontenerem':e.message)}}
+$('play').onsubmit=e=>{e.preventDefault();control('play',{link:$('url').value})};
+$('toggle').onclick=()=>control(d&&d.state==='playing'?'pause':'resume',{});
 $('gear').onclick=()=>{const h=$('settings').hidden;$('settings').hidden=!h;$('gear').setAttribute('aria-expanded',h);if(h)refresh();else clearTimeout(timer)};
-$('login').onsubmit=e=>{e.preventDefault();act(async()=>{const r=await api('login',{password:$('pass').value});$('pass').value='';return r})};
+$('login').onsubmit=e=>{e.preventDefault();act(async()=>{const r=await api('login',{user:$('user').value,password:$('pass').value});$('pass').value='';if(r[0]===200&&want)control(...want);return r})};
 $('auto').onchange=()=>{const v=$('auto').checked;act(()=>api('settings',{auto:v})).then(r=>{if(r===false)$('auto').checked=!v})};
 $('quality').onchange=()=>{const v=$('quality').value;$('quality').blur();act(()=>api('settings',{quality:v})).then(r=>{if(r===false)refresh()})};
 $('now').onclick=()=>act(()=>api('update',{}));

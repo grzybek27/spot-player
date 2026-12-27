@@ -202,7 +202,7 @@ if [ -t 1 ]; then
   printf '\n  Spotify Player\n'
   printf '    player play "link"    puszcza utwór, album lub playlistę (samo player: pomoc)\n'
   printf '    spotify-podglad       okno Spotify w przeglądarce, np. do logowania\n'
-  printf '    player password       hasło do ustawień w panelu\n    update                aktualizacja\n\n  Panel: http://%s:8080\n\n' "$(hostname -I | awk '{print $1}')"
+  printf '    player password       login i hasło do panelu\n    update                aktualizacja\n\n  Panel: http://%s:8080\n\n' "$(hostname -I | awk '{print $1}')"
 fi
 A
 

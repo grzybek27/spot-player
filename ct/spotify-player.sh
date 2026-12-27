@@ -8,6 +8,7 @@
 #
 # Bez okienek: NONINTERACTIVE=1 i dowolne z:
 #   var_ctid var_hostname var_cpu var_ram var_disk var_storage var_bridge
+#   var_login=admin var_password=... (bez hasła konto ustawia się potem: player password)
 #   var_net=dhcp|192.168.1.50/24 var_gateway var_onboot=1|0 var_sound=karta,urządzenie
 set -Eeuo pipefail
 umask 022
@@ -98,6 +99,19 @@ ensure_template() {
   msg_ok "Szablon: ${TEMPLATE##*/}"
 }
 
+ask_account() {  # login i hasło do panelu -> LOGIN, PASSWORD
+  local again
+  while true; do
+    LOGIN=$(ask_input "Konto do panelu" "Login:" "$LOGIN")
+    PASSWORD=$(wt --title "Konto do panelu" --passwordbox "Hasło (co najmniej 8 znaków):" 10 70) || die "Anulowano"
+    again=$(wt --title "Konto do panelu" --passwordbox "Powtórz hasło:" 10 70) || die "Anulowano"
+    if [[ ! "$LOGIN" =~ ^[A-Za-z0-9._-]{1,32}$ ]]; then wt --msgbox "Login może mieć do 32 znaków: litery bez polskich znaków, cyfry, kropka, _ i -" 9 60
+    elif [[ ${#PASSWORD} -lt 8 ]]; then wt --msgbox "Hasło jest za krótkie (co najmniej 8 znaków)." 8 60
+    elif [[ "$PASSWORD" != "$again" ]]; then wt --msgbox "Hasła się różnią." 8 60
+    else return 0; fi
+  done
+}
+
 collect_settings() {
   CTID="${var_ctid:-$(pvesh get /cluster/nextid)}"; HN="${var_hostname:-spotify-player}"
   CPU="${var_cpu:-2}"; RAM="${var_ram:-3072}"; DISK="${var_disk:-12}"
@@ -135,9 +149,14 @@ collect_settings() {
   pick_storage
   pick_sound
 
+  LOGIN="${var_login:-admin}"; PASSWORD="${var_password:-}"
+  if [[ "$NI" != 1 && -z "$PASSWORD" ]]; then ask_account; fi
+  [[ "$LOGIN" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "Login: do 32 znaków, litery bez polskich znaków, cyfry, kropka, _ i -"
+  [[ -z "$PASSWORD" || ${#PASSWORD} -ge 8 ]] || die "Hasło: co najmniej 8 znaków"
+
   if [[ "$NI" != 1 ]]; then
     whiptail --backtitle "$BT" --title "Podsumowanie" --yesno \
-      "Utworzyć kontener?\n\n  ID: $CTID   Nazwa: $HN\n  Procesor: $CPU   RAM: $RAM MiB   Dysk: $STORAGE, $DISK GiB\n  Sieć: $BRIDGE, $NET\n  Wyjście dźwięku: $CARD,$DEV\n  Autostart: $([[ $ONBOOT == 1 ]] && echo tak || echo nie)" 15 70 || die "Anulowano"
+      "Utworzyć kontener?\n\n  ID: $CTID   Nazwa: $HN\n  Procesor: $CPU   RAM: $RAM MiB   Dysk: $STORAGE, $DISK GiB\n  Sieć: $BRIDGE, $NET\n  Wyjście dźwięku: $CARD,$DEV\n  Login do panelu: $LOGIN\n  Autostart: $([[ $ONBOOT == 1 ]] && echo tak || echo nie)" 16 70 || die "Anulowano"
   fi
 }
 
@@ -198,12 +217,17 @@ do_install() {
   wait_for_network "$CTID"
   msg_ok "Sieć działa"
   run_installer "$CTID" install "$CARD" "$DEV"
+  if [[ -n "$PASSWORD" ]]; then  # przez wejście, a nie argumenty, żeby hasła nie było na liście procesów
+    printf '%s\n%s\n' "$LOGIN" "$PASSWORD" | pct exec "$CTID" -- env LC_ALL=C.UTF-8 player password >/dev/null
+    msg_ok "Konto do panelu: $LOGIN"
+  fi
   CREATED=""
   printf '\n %s%s gotowy!%s\n' "$GN" "$APP" "$CL"
   printf ' Zaloguj się do Spotify: %spct exec %s -- spotify-podglad%s\n' "$BD" "$CTID" "$CL"
   printf ' Potem puść coś:         %spct exec %s -- player play "link ze Spotify"%s\n' "$BD" "$CTID" "$CL"
   printf ' Panel:                  %shttp://%s:8080%s\n' "$BD" "$(pct exec "$CTID" -- hostname -I | awk '{print $1}')" "$CL"
-  printf ' Hasło do ustawień:      %spct exec %s -- player password%s\n\n' "$BD" "$CTID" "$CL"
+  if [[ -n "$PASSWORD" ]]; then printf ' Login do panelu:        %s%s%s\n\n' "$BD" "$LOGIN" "$CL"
+  else printf ' Ustaw konto do panelu:  %spct enter %s, potem: player password%s\n\n' "$BD" "$CTID" "$CL"; fi
 }
 
 our_cts() {

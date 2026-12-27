@@ -12,7 +12,7 @@ Użycie:
   player next                  następny utwór
   player prev                  poprzedni utwór
   player status                pokazuje, co gra: Gra, Pauza albo Zakończono
-  player password              nowe hasło do ustawień w panelu
+  player password              ustawia login i hasło do panelu
 Przykład:
   player play "https://open.spotify.com/track/ID"
 P
@@ -34,7 +34,16 @@ case "$1" in -h|--help|pomoc) pomoc; exit 0 ;; esac
 [ "$(id -u)" = 0 ] || die "uruchom jako root"
 
 if [ "$1" = password ]; then
-  /usr/bin/python3 -I /opt/spotify-player/files/panel.py --new-password
+  if [ -t 0 ]; then
+    read -r -p "Login [admin]: " login
+    read -r -s -p "Hasło (co najmniej 8 znaków): " pass; echo
+    read -r -s -p "Powtórz hasło: " again; echo
+    [ "$pass" = "$again" ] || die "hasła się różnią"
+  else  # instalator: login i hasło w dwóch liniach
+    read -r login; IFS= read -r pass
+  fi
+  printf '%s\n%s\n' "${login:-admin}" "$pass" | /usr/bin/python3 -I /opt/spotify-player/files/panel.py --set-login
+  echo "Login i hasło do panelu ustawione."
   echo "Panel: http://$(hostname -I | awk '{print $1}'):8080"
   exit 0
 fi
@@ -69,8 +78,8 @@ case "$1" in
     fi
     ;;
   pause) odtwarzacz Pause ;;
-  next) systemctl stop spotify-single 2>/dev/null || true; odtwarzacz Next ;;
-  prev) systemctl stop spotify-single 2>/dev/null || true; odtwarzacz Previous ;;
+  next) systemctl stop spotify-single 2>/dev/null || true; rm -f /var/lib/spotify-panel/single; odtwarzacz Next ;;
+  prev) systemctl stop spotify-single 2>/dev/null || true; rm -f /var/lib/spotify-panel/single; odtwarzacz Previous ;;
   status) co_gra; exit 0 ;;
   *) pomoc >&2; exit 1 ;;
 esac

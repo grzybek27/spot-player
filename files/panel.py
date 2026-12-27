@@ -82,10 +82,41 @@ def command(name, *args):
                        env={"DBUS_SESSION_BUS_ADDRESS": bus}, capture_output=True, timeout=5)
 
 
+LINK = re.compile(r"(?:https://open\.spotify\.com/(?:intl-[a-z-]+/)?|spotify:)(track|album|playlist|artist|episode|show)[/:]([A-Za-z0-9]{22})(?:[/?#].*)?")
+
+
+def parse_link(link):
+    m = LINK.fullmatch(link.strip())
+    return "spotify:%s:%s" % m.groups() if m else None
+
+
+def watch_token(value=None):
+    """Znak bieżącego strażnika; nowe polecenie go zmienia, więc poprzedni strażnik kończy pracę."""
+    path = os.path.join(FLAGS, "single")
+    if value is not None:
+        with open(path, "w") as f:
+            f.write(value)
+    return read_text(path)
+
+
+player_process, player_lock = None, threading.Lock()
+
+
+def play_in_background(uri):
+    """Osobny proces: puszcza link, a przy pojedynczym utworze pilnuje jego końca."""
+    global player_process
+    with player_lock:
+        if player_process and player_process.poll() is None:
+            player_process.terminate()
+            player_process.wait(5)
+        player_process = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "--play-watch", uri])
+
+
 def play(uri):
     """Puszcza link i pilnuje, żeby został: Spotify potrafi po chwili wrócić do poprzedniego utworu albo kolejki."""
     kind, ident = uri.split(":")[1:3]
     one = kind in ("track", "episode")
+    watch_token("")
     old = read_now()
     target = old["url"] if one and ident in old["url"] else ""  # ten sam utwór jeszcze raz
     rewind = bool(target)
@@ -142,9 +173,11 @@ def print_status():
 
 def single():
     """Po puszczeniu jednego utworu: wstrzymuje na jego końcu. Kończy pracę, gdy ktoś wybierze coś innego."""
+    token = secrets.token_hex(8)
+    watch_token(token)
     now = read_now()
     track, url, left = now, now["url"], now["length"] - now["position"]
-    while now["state"] != "offline":
+    while now["state"] != "offline" and watch_token() == token:
         if now["url"] != url:
             if left <= 13:  # utwór się skończył (także przy przenikaniu do 12 s), a nie zmienił go człowiek
                 finish(track)
@@ -174,17 +207,27 @@ def password_hash(password, salt):
     return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
 
 
-def new_password():
-    password = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(12))
+def set_login():
+    """Czyta login i hasło z wejścia (dwie linie), żeby nie było ich widać na liście procesów."""
+    user, password = sys.stdin.readline().strip(), sys.stdin.readline().rstrip("\r\n")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", user):
+        sys.exit("Błąd: login może mieć do 32 znaków: litery bez polskich znaków, cyfry, kropka, _ i -")
+    if not 8 <= len(password) <= 200:
+        sys.exit("Błąd: hasło musi mieć co najmniej 8 znaków")
     salt = secrets.token_bytes(16)
     path = os.path.join(STATE, "password")
-    with open(path + ".part", "w") as f:
-        f.write(base64.b64encode(salt).decode() + ":" + base64.b64encode(password_hash(password, salt)).decode())
     import shutil
+    with open(path + ".part", "w") as f:
+        f.write(":".join((user, base64.b64encode(salt).decode(), base64.b64encode(password_hash(password, salt)).decode())))
     shutil.chown(path + ".part", "root", "spotify")
     os.chmod(path + ".part", 0o640)
     os.replace(path + ".part", path)
-    print("Hasło do ustawień panelu:", password)
+
+
+def account():
+    """login, sól, skrót hasła; starszy zapis bez loginu należy do konta admin."""
+    parts = read_text(os.path.join(STATE, "password")).strip().split(":")
+    return parts if len(parts) == 3 else ["admin", *parts] if len(parts) == 2 else ["", "", ""]
 
 
 def read_text(path):
@@ -198,11 +241,12 @@ def read_text(path):
 sessions, login_lock = {}, threading.Lock()
 
 
-def login(password):
+def login(user, password):
     """Po jednej próbie naraz, a zła trwa sekundę dłużej, więc zgadywanie nie ma sensu."""
     with login_lock:
-        salt, _, digest = read_text(os.path.join(STATE, "password")).strip().partition(":")
-        if digest and hmac.compare_digest(password_hash(password, base64.b64decode(salt)), base64.b64decode(digest)):
+        name, salt, digest = account()
+        good = bool(digest) and hmac.compare_digest(password_hash(password, base64.b64decode(salt)), base64.b64decode(digest))
+        if good and hmac.compare_digest(user.encode(), name.encode()):
             now = time.monotonic()
             for old in [k for k, (end, _) in sessions.items() if end < now]:
                 sessions.pop(old, None)
@@ -315,7 +359,7 @@ class Handler(BaseHTTPRequestHandler):
     def logged_in(self):
         end, digest = sessions.get(self.token(), (0, ""))
         # Nowe hasło kończy stare sesje.
-        return end > time.monotonic() and digest == read_text(os.path.join(STATE, "password")).strip().partition(":")[2]
+        return end > time.monotonic() and digest == account()[2]
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -346,9 +390,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.json(400, {"error": "Nieprawidłowe dane"})
         if self.path == "/api/login":
-            token = login(str(data.get("password", ""))[:200])
+            token = login(str(data.get("user", "")).strip()[:32], str(data.get("password", ""))[:200])
             if not token:
-                return self.json(403, {"error": "Złe hasło"})
+                return self.json(403, {"error": "Zły login lub hasło"})
             return self.json(200, settings(), f"panel={token}; Path=/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Strict")
         if not self.logged_in():
             return self.json(401, {"error": "Zaloguj się"})
@@ -369,6 +413,22 @@ class Handler(BaseHTTPRequestHandler):
                     f.write(data["quality"])
                 restart_spotify()
             return self.json(200, settings())
+        if self.path == "/api/play" and isinstance(data.get("link"), str):
+            uri = parse_link(data["link"])
+            if not uri:
+                return self.json(400, {"error": "To nie jest link do Spotify. W Spotify wybierz Udostępnij → Kopiuj link."})
+            play_in_background(uri)
+            return self.json(200, {})
+        if self.path == "/api/pause":
+            command("Pause")
+            return self.json(200, {})
+        if self.path == "/api/resume":
+            now = read_state()
+            if now["state"] == "finished" and parse_link(now["url"]):  # po końcu utworu: jeszcze raz od początku
+                play_in_background(parse_link(now["url"]))
+            else:
+                command("Play")
+            return self.json(200, {})
         if self.path == "/api/update":
             set_flag("update-now", True)
             return self.json(200, settings())
@@ -392,8 +452,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--new-password"]:
-        new_password()
+    if sys.argv[1:] == ["--set-login"]:
+        set_login()
+    elif sys.argv[1:2] == ["--play-watch"] and len(sys.argv) == 3:
+        play(sys.argv[2])
+        if sys.argv[2].split(":")[1] in ("track", "episode"):
+            single()
     elif sys.argv[1:] == ["--status"]:
         print_status()
     elif sys.argv[1:] == ["--single"]:
