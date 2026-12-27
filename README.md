@@ -57,15 +57,15 @@ Połączenie z podglądem nie jest szyfrowane. Używaj go tylko w sieci domowej.
 
 ## Sterowanie z konsoli
 
-W konsoli kontenera w panelu Proxmoxa, która loguje się sama (z hosta: `pct exec <ID> -- spotify-graj ...`):
+W konsoli kontenera w panelu Proxmoxa, która loguje się sama (z hosta: `pct exec <ID> -- player ...`):
 
 ```bash
-spotify-graj "https://open.spotify.com/track/ID"   # utwór, album, playlista lub wykonawca
-spotify-graj pauza
-spotify-graj wznow
-spotify-graj nastepny
-spotify-graj poprzedni
-spotify-graj co
+player play "https://open.spotify.com/track/ID"   # utwór, album, playlista lub wykonawca
+player pause
+player play      # wznawia
+player next
+player prev
+player status
 ```
 
 Link skopiujesz w Spotify przez „Udostępnij”. Polecenie steruje tym urządzeniem, które jest teraz aktywne na koncie. Jeśli muzyka włącza się na telefonie, wybierz w nim raz ten kontener na liście urządzeń.

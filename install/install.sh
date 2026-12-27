@@ -149,7 +149,7 @@ echo "Hasło: $PASS"
 echo "Podgląd wyłączy się sam po 30 minutach."
 PODGLAD_KONIEC
 
-cat > /usr/bin/spotify-graj <<'GRAJ_KONIEC'
+cat > /usr/bin/player <<'PLAYER_KONIEC'
 #!/usr/bin/env bash
 # Steruje oficjalną aplikacją Spotify z konsoli (interfejs MPRIS).
 set -euo pipefail
@@ -157,14 +157,14 @@ set -euo pipefail
 pomoc() {
   cat <<'P'
 Użycie:
-  spotify-graj <link lub URI>   uruchamia utwór, album, playlistę lub wykonawcę
-  spotify-graj pauza            wstrzymuje
-  spotify-graj wznow            wznawia
-  spotify-graj nastepny         następny utwór
-  spotify-graj poprzedni        poprzedni utwór
-  spotify-graj co               pokazuje, co teraz gra
+  player play <link lub URI>   puszcza utwór, album, playlistę lub wykonawcę
+  player play                  wznawia odtwarzanie
+  player pause                 wstrzymuje
+  player next                  następny utwór
+  player prev                  poprzedni utwór
+  player status                pokazuje, co teraz gra
 Przykład:
-  spotify-graj "https://open.spotify.com/track/ID"
+  player play "https://open.spotify.com/track/ID"
 P
 }
 
@@ -205,21 +205,25 @@ done
 [ -n "$BUS" ] || die "Spotify nie działa (systemctl status spotify-player)"
 
 case "$1" in
-  pauza) odtwarzacz Pause ;;
-  wznow) odtwarzacz Play ;;
-  nastepny) odtwarzacz Next ;;
-  poprzedni) odtwarzacz Previous ;;
-  co) co_gra; exit 0 ;;
-  *)
-    if [[ "$1" =~ ^https://open\.spotify\.com/(intl-[a-z-]+/)?(track|album|playlist|artist|episode|show)/([A-Za-z0-9]{22})([/?#].*)?$ ]]; then
-      URI="spotify:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"
-    elif [[ "$1" =~ ^spotify:(track|album|playlist|artist|episode|show):[A-Za-z0-9]{22}$ ]]; then
-      URI="$1"
+  play)
+    if [ $# -lt 2 ]; then
+      odtwarzacz Play
     else
-      die "podaj link z open.spotify.com albo URI spotify:track:..."
+      if [[ "$2" =~ ^https://open\.spotify\.com/(intl-[a-z-]+/)?(track|album|playlist|artist|episode|show)/([A-Za-z0-9]{22})([/?#].*)?$ ]]; then
+        URI="spotify:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"
+      elif [[ "$2" =~ ^spotify:(track|album|playlist|artist|episode|show):[A-Za-z0-9]{22}$ ]]; then
+        URI="$2"
+      else
+        die "podaj link z open.spotify.com albo URI spotify:track:..."
+      fi
+      odtwarzacz OpenUri "string:$URI"
     fi
-    odtwarzacz OpenUri "string:$URI"
     ;;
+  pause) odtwarzacz Pause ;;
+  next) odtwarzacz Next ;;
+  prev) odtwarzacz Previous ;;
+  status) co_gra; exit 0 ;;
+  *) pomoc >&2; exit 1 ;;
 esac
 sleep 3
 STAN="$(co_gra)"
@@ -228,7 +232,7 @@ if [[ "$STAN" == Gra:* ]] && ! grep -qs '^state: RUNNING' /proc/asound/card*/pcm
   echo "Uwaga: karta serwera nic nie odbiera, więc muzyka gra pewnie na innym urządzeniu (np. telefonie)." >&2
   echo "W aplikacji Spotify na telefonie wybierz na liście urządzeń ten kontener." >&2
 fi
-GRAJ_KONIEC
+PLAYER_KONIEC
 
 cat > /usr/bin/update <<'A'
 #!/usr/bin/env bash
@@ -251,12 +255,13 @@ else
   echo "Zaktualizowano Spotify: $przed -> $po"
 fi
 A
-chmod 755 /usr/bin/spotify-podglad /usr/bin/spotify-graj /usr/bin/update
+chmod 755 /usr/bin/spotify-podglad /usr/bin/player /usr/bin/update
+rm -f /usr/bin/spotify-graj  # poprzednia nazwa polecenia player
 
 cat > /etc/profile.d/spotify-player.sh <<'A'
 if [ -t 1 ]; then
   printf '\n  Spotify Player\n'
-  printf '    spotify-graj "link"   puszcza utwór, album lub playlistę (samo spotify-graj: pomoc)\n'
+  printf '    player play "link"    puszcza utwór, album lub playlistę (samo player: pomoc)\n'
   printf '    spotify-podglad       okno Spotify w przeglądarce, np. do logowania\n'
   printf '    update                aktualizacja\n\n'
 fi

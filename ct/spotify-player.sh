@@ -160,7 +160,7 @@ do_install() {
   pct create "$CTID" "$TEMPLATE" --hostname "$HN" --cores "$CPU" --cpulimit "$CPU" --cpuunits 50 \
     --memory "$RAM" --swap 512 --rootfs "$STORAGE:$DISK" --net0 "$net" \
     --unprivileged 1 --features nesting=1 --onboot "$ONBOOT" --ostype debian --timezone host \
-    --tags "$TAG" --description "Spotify Player: oficjalna aplikacja Spotify jako głośnik Connect. Polecenia: spotify-graj, spotify-podglad, update." \
+    --tags "$TAG" --description "Spotify Player: oficjalna aplikacja Spotify jako głośnik Connect. Polecenia: player, spotify-podglad, update." \
     --dev0 "/dev/snd/controlC$CARD,gid=29,mode=0660" \
     --dev1 "/dev/snd/pcmC${CARD}D${DEV}p,gid=29,mode=0660" \
     --dev2 "/dev/snd/timer,gid=29,mode=0660" >/dev/null
@@ -174,7 +174,7 @@ do_install() {
   CREATED=""
   printf '\n %s%s gotowy!%s\n' "$GN" "$APP" "$CL"
   printf ' Zaloguj się do Spotify: %spct exec %s -- spotify-podglad%s\n' "$BD" "$CTID" "$CL"
-  printf ' Potem puść coś:         %spct exec %s -- spotify-graj "link ze Spotify"%s\n\n' "$BD" "$CTID" "$CL"
+  printf ' Potem puść coś:         %spct exec %s -- player play "link ze Spotify"%s\n\n' "$BD" "$CTID" "$CL"
 }
 
 our_cts() {
