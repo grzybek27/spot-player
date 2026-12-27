@@ -20,7 +20,7 @@ p{margin:0;overflow-wrap:anywhere}
 footer{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;font-size:13px;color:var(--mut)}
 a{color:var(--acc)}
 [hidden]{display:none!important}
-button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 14px;background:var(--bg)}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 14px;background:var(--bg)}
 button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
 button.main{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:600}
 button.text{background:none;border:0;padding:0;color:var(--acc);text-decoration:underline;font-size:13px}
@@ -31,6 +31,10 @@ form,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 form input{flex:1;min-width:0}
 label.sw{display:flex;gap:10px;align-items:flex-start;margin-bottom:14px;cursor:pointer}
 label.sw input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--acc);flex:none}
+.pick{display:block;margin-bottom:8px;font-weight:600}select{width:100%}
+.hint{margin:6px 0 16px;color:var(--mut);font-size:13px}
+fieldset{margin:0 0 16px;padding:0;border:0}legend{padding:0;margin-bottom:8px;font-weight:600}
+fieldset label.sw{margin-bottom:8px}
 small,.note{display:block;color:var(--mut);font-size:13px}
 .note{margin:12px 0 0}.err{color:var(--acc)}
 code{overflow-wrap:anywhere;font-size:12px}
@@ -47,6 +51,10 @@ code{overflow-wrap:anywhere;font-size:12px}
 <p id="nopass" hidden>Najpierw ustaw hasło. W konsoli kontenera wpisz: <code>player password</code></p>
 <form id="login" hidden><input id="pass" type="password" autocomplete="current-password" aria-label="Hasło do ustawień" placeholder="Hasło do ustawień" required><button class="main">Zaloguj</button></form>
 <div id="opts" hidden>
+<fieldset id="outs" hidden><legend>Wyjście dźwięku</legend></fieldset>
+<label class="pick" for="quality">Jakość</label>
+<select id="quality"><option value="lossless">Bezstratna (najlepsza)</option><option value="very_high">Bardzo wysoka</option><option value="high">Wysoka</option><option value="auto">Automatyczna</option></select>
+<p class="hint">Zmiana uruchamia Spotify od nowa, więc muzyka przestaje grać na ok. 20 sekund. Bezstratna wymaga Premium; utwór bez takiej wersji gra w najlepszej dostępnej.</p>
 <label class="sw"><input type="checkbox" id="auto"><span>Automatyczne aktualizacje<small>Co noc około 4:00, z repozytorium. Gdy gra muzyka, czekają do następnej nocy.</small></span></label>
 <div class="row"><button class="main" id="now" type="button">Aktualizuj teraz</button><button class="text" id="out" type="button">Wyloguj</button></div>
 <p class="note" id="ver"></p><p class="note" id="upd" role="status"></p>
@@ -70,19 +78,26 @@ async function load(){try{const r=await fetch('api/now',{cache:'no-store'});if(!
  catch(e){d=null;$('state').className='';$('state').textContent='Brak połączenia z kontenerem'}
  setTimeout(load,document.hidden?10000:2000)}
 let timer=0;
+function outs(j){const l=j.outputs||[];$('outs').hidden=!l.length;
+ for(const o of l){let i=$('out-'+o.id);
+  if(!i){const b=document.createElement('label'),s=document.createElement('span'),m=document.createElement('small');b.className='sw';
+   i=document.createElement('input');i.type='radio';i.name='output';i.id='out-'+o.id;s.append(o.name,m);b.append(i,s);$('outs').append(b);
+   i.onchange=()=>act(()=>api('settings',{output:o.id})).then(r=>{if(r===false)refresh()})}
+  i.checked=j.output===o.id;i.parentNode.querySelector('small').textContent=o.plugged===null?'':o.plugged?'podłączone':'nic nie jest podłączone'}}
 async function api(p,b){const r=await fetch('api/'+p,b===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
  const j=await r.json().catch(()=>({}));if(!r.ok&&r.status!==401)throw Error(j.error||'Błąd '+r.status);return[r.status,j]}
 function opts(s,j){const ok=s===200;$('opts').hidden=!ok;$('login').hidden=ok||j.password_set===false;$('nopass').hidden=ok||j.password_set!==false;clearTimeout(timer);
- if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';$('auto').checked=j.auto;$('now').disabled=run;
+ if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';outs(j);if(document.activeElement!==$('quality'))$('quality').value=j.quality;$('auto').checked=j.auto;$('now').disabled=run;
  $('ver').textContent=j.commit?'Zainstalowana wersja: '+j.commit:'';
  $('upd').className='note'+(u.state==='error'&&!run?' err':'');
  $('upd').textContent=run?'Trwa aktualizacja. Muzyka może na chwilę przerwać.':u.message?'Ostatnio ('+new Date(u.at).toLocaleString('pl')+'): '+u.message:'';
- if(run)timer=setTimeout(refresh,3000)}
+ timer=setTimeout(refresh,run?3000:5000)}
 async function act(f){$('err').textContent='';try{const r=await f();if(r)opts(...r)}catch(e){$('err').textContent=e instanceof TypeError?'Brak połączenia z kontenerem':e.message;return false}}
 async function refresh(){if(await act(()=>api('settings'))===false)timer=setTimeout(refresh,3000)}
 $('gear').onclick=()=>{const h=$('settings').hidden;$('settings').hidden=!h;$('gear').setAttribute('aria-expanded',h);if(h)refresh();else clearTimeout(timer)};
 $('login').onsubmit=e=>{e.preventDefault();act(async()=>{const r=await api('login',{password:$('pass').value});$('pass').value='';return r})};
 $('auto').onchange=()=>{const v=$('auto').checked;act(()=>api('settings',{auto:v})).then(r=>{if(r===false)$('auto').checked=!v})};
+$('quality').onchange=()=>{const v=$('quality').value;$('quality').blur();act(()=>api('settings',{quality:v})).then(r=>{if(r===false)refresh()})};
 $('now').onclick=()=>act(()=>api('update',{}));
 $('out').onclick=()=>act(async()=>{await api('logout',{});return api('settings')});
 document.addEventListener('visibilitychange',tick);setInterval(tick,500);load();

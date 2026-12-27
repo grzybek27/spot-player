@@ -72,7 +72,7 @@ mv -f "$CONF.part" "$CONF"
 # Spotify potrzebuje PulseAudio. Jedyne wyjście to karta serwera.
 quiet systemctl --global mask pulseaudio.service pulseaudio.socket
 cat > /etc/spotify-sound.pa <<A
-load-module module-alsa-sink device=hw:${CARD},${DEV} sink_name=glosniki
+load-module module-alsa-sink device=hw:${CARD},${DEV} sink_name=glosniki format=s32le rate=44100
 load-module module-native-protocol-unix socket=/run/spotify-sound/native auth-anonymous=0
 load-module module-suspend-on-idle timeout=5
 set-default-sink glosniki
@@ -109,6 +109,7 @@ RuntimeDirectoryMode=0700
 Environment=HOME=/home/spotify PULSE_RUNTIME_PATH=/run/spotify-sound
 ExecStartPre=-+/usr/sbin/alsactl restore ${CARD}
 ExecStart=/usr/bin/pulseaudio -n -F /etc/spotify-sound.pa --daemonize=no --use-pid-file=no --exit-idle-time=-1 --disallow-exit --realtime=no --high-priority=no --log-target=stderr
+ExecStartPost=-/usr/bin/python3 -I /opt/spotify-player/files/panel.py --apply-output
 Restart=on-failure
 RestartSec=5
 [Install]
@@ -125,9 +126,10 @@ Wants=network-online.target
 User=spotify
 Environment=DISPLAY=:7 HOME=/home/spotify PULSE_SERVER=unix:/run/spotify-sound/native
 ExecStartPre=/bin/sleep 2
+ExecStartPre=-/usr/bin/python3 -I /opt/spotify-player/files/panel.py --apply-quality
 ExecStart=/usr/bin/dbus-run-session -- /usr/bin/spotify
-Restart=on-failure
-RestartSec=10
+Restart=always
+RestartSec=3
 [Install]
 WantedBy=multi-user.target
 A

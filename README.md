@@ -38,6 +38,10 @@ Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz
 
 `http://<adres kontenera>:8080` pokazuje, co teraz gra. Podgląd widzi każdy w sieci domowej, a **Ustawienia** wymagają hasła. Nowe hasło wypisze `player password` w konsoli kontenera. Połączenie nie jest szyfrowane, więc nie wystawiaj panelu do internetu.
 
+W Ustawieniach przełączysz też wyjście dźwięku: głośniki z tyłu serwera, słuchawki z przodu albo oba naraz. Panel pokazuje, które gniazdo jest zajęte. HDMI wybiera się przy instalacji.
+
+Tam też wybierzesz jakość, także bezstratną (wymaga Premium). Dźwięk idzie na kartę w 44,1 kHz i 32 bitach, więc nie traci jakości po drodze.
+
 ## Aktualizacja
 
 Kontener pobiera nowe wersje z tego repozytorium. W panelu, w Ustawieniach, włączysz automatyczne aktualizacje (co noc między 4:00 a 4:30, chyba że gra muzyka) albo klikniesz „Aktualizuj teraz”. Domyślnie są wyłączone. Jeśli nowa wersja się nie zainstaluje, wraca poprzednia.
@@ -67,7 +71,8 @@ Połączenie z podglądem nie jest szyfrowane. Używaj go tylko w sieci domowej.
 W konsoli kontenera w panelu Proxmoxa, która loguje się sama (z hosta: `pct exec <ID> -- player ...`):
 
 ```bash
-player play "https://open.spotify.com/track/ID"   # utwór, album, playlista lub wykonawca
+player play "https://open.spotify.com/track/ID"      # tylko ten utwór, potem koniec
+player play "https://open.spotify.com/playlist/ID"   # cała playlista (tak samo album i wykonawca)
 player pause
 player play      # wznawia
 player next

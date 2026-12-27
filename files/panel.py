@@ -73,6 +73,58 @@ def read_now():
     return now
 
 
+def command(name, *args):
+    bus = bus_address()
+    if bus:
+        subprocess.run(["/usr/bin/dbus-send", "--session", "--print-reply", "--reply-timeout=3000",
+                        "--dest=org.mpris.MediaPlayer2.spotify", "/org/mpris/MediaPlayer2",
+                        "org.mpris.MediaPlayer2.Player." + name, *args],
+                       env={"DBUS_SESSION_BUS_ADDRESS": bus}, capture_output=True, timeout=5)
+
+
+def play(uri):
+    """Puszcza link i pilnuje, żeby został: Spotify potrafi po chwili wrócić do poprzedniego utworu albo kolejki."""
+    kind, ident = uri.split(":")[1:3]
+    one = kind in ("track", "episode")
+    old = read_now()
+    target = old["url"] if one and ident in old["url"] else ""  # ten sam utwór jeszcze raz
+    rewind = bool(target)
+    tries, end = 0, time.monotonic() + 4
+    command("OpenUri", "string:" + uri)
+    while time.monotonic() < end:
+        time.sleep(0.2)
+        now = read_now()
+        if rewind and now["url"] == target:  # od początku, a nie od miejsca, w którym stał
+            command("SetPosition", "objpath:/com/spotify/%s/%s" % (kind, target.rsplit("/", 1)[1]), "int64:0")
+            rewind = False
+        elif not target:
+            # Spotify może podać inny identyfikator tego samego nagrania, więc liczy się pierwszy nowy utwór.
+            if now["url"] != old["url"]:
+                target = now["url"]
+        elif now["url"] != target and tries < 3:
+            command("OpenUri", "string:" + uri)
+            tries, end = tries + 1, time.monotonic() + 4
+    if read_now()["state"] == "paused":
+        command("Play")
+
+
+def single():
+    """Po puszczeniu jednego utworu: wstrzymuje na jego końcu. Kończy pracę, gdy ktoś wybierze coś innego."""
+    now = read_now()
+    url, left = now["url"], now["length"] - now["position"]
+    while now["state"] != "offline":
+        if now["url"] != url:
+            if left <= 13:  # utwór się skończył (także przy przenikaniu do 12 s), a nie zmienił go człowiek
+                command("Pause")
+            return
+        left = now["length"] - now["position"]
+        if now["state"] == "playing" and now["length"] and left <= 0.4:
+            command("Pause")
+            return
+        time.sleep(1 if now["state"] != "playing" else min(1, max(0.05, left - 0.4)))
+        now = read_now()
+
+
 lock, cached, cached_at = threading.Lock(), None, 0.0
 
 
@@ -129,6 +181,72 @@ def login(password):
         return None
 
 
+# Wyjścia analogowe: jeden sygnał, osobne przełączniki gniazd. Głośniki = tył (zielone), słuchawki = przód.
+OUTPUTS = {"speakers": ("Głośniki (tył serwera)", True, False),
+           "headphones": ("Słuchawki (przód serwera)", False, True),
+           "both": ("Głośniki i słuchawki", True, True)}
+
+
+def amixer(*args):
+    m = re.search(r"^SOUND=(\d+),", read_text("/etc/spotify-player.conf"), re.M)
+    try:
+        return subprocess.run(["/usr/bin/amixer", "-c", m.group(1) if m else "0", *args], env={"LC_ALL": "C"},
+                              capture_output=True, text=True, timeout=5).stdout
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+def outputs():
+    """Pusta lista, gdy karta nie ma osobnych przełączników obu gniazd (np. HDMI)."""
+    out = amixer("contents")
+
+    def switch(name):
+        m = re.search(r"name='%s'\n.*\n\s*: values=(\w+)" % re.escape(name), out)
+        return None if m is None else m.group(1) == "on"
+
+    front, phones = switch("Front Playback Switch"), switch("Headphone Playback Switch")
+    if front is None or phones is None:
+        return {"output": "", "outputs": []}
+    jacks = {"speakers": switch("Line Out Jack"), "headphones": switch("Front Headphone Jack"), "both": None}
+    current = next((k for k, (_, f, p) in OUTPUTS.items() if (f, p) == (front, phones)), "")
+    return {"output": current, "outputs": [{"id": k, "name": v[0], "plugged": jacks[k]} for k, v in OUTPUTS.items()]}
+
+
+def apply_output(name):
+    _, front, phones = OUTPUTS[name]
+    amixer("-q", "sset", "Auto-Mute Mode", "Disabled")  # inaczej karta sama wycisza głośniki po wpięciu słuchawek
+    amixer("-q", "sset", "Front", "unmute" if front else "mute")
+    amixer("-q", "sset", "Headphone", "unmute" if phones else "mute")
+
+
+QUALITY = {"lossless": "5", "very_high": "4", "high": "3"}
+
+
+def quality():
+    name = read_text(os.path.join(FLAGS, "quality"))
+    return name if name in QUALITY else "auto"
+
+
+def apply_quality():
+    """Wpisuje jakość do ustawień aplikacji Spotify i wyłącza jej samoczynne obniżanie."""
+    name = read_text(os.path.join(FLAGS, "quality"))
+    if name not in QUALITY and name != "auto":
+        return  # nikt nie wybierał w panelu: zostaje to, co ustawiono w aplikacji
+    keys = ("audio.play_bitrate_enumeration=", "audio.play_bitrate_non_metered_enumeration=", "audio.allow_downgrade=")
+    for path in glob.glob("/home/spotify/.config/spotify/Users/*/prefs"):
+        lines = [line for line in read_text(path).splitlines() if not line.startswith(keys)]
+        if name in QUALITY:
+            lines += [keys[0] + QUALITY[name], keys[1] + QUALITY[name], keys[2] + "false"]
+        with open(path + ".part", "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(path + ".part", path)
+
+
+def restart_spotify():
+    """Panel działa jako ten sam użytkownik; po zakończeniu aplikacji systemd uruchamia ją od nowa."""
+    subprocess.run(["/usr/bin/pkill", "-TERM", "-x", "-U", str(os.getuid()), "spotify"], timeout=5)
+
+
 def settings():
     try:
         status = json.loads(read_text(os.path.join(STATE, "update-status.json")) or "{}")
@@ -137,7 +255,7 @@ def settings():
     return {"auto": os.path.exists(os.path.join(FLAGS, "auto-update")),
             "waiting": os.path.exists(os.path.join(FLAGS, "update-now")),
             "commit": read_text(os.path.join(STATE, "commit")).strip()[:7],
-            "status": status}
+            "status": status, "quality": quality(), **outputs()}
 
 
 def set_flag(name, on):
@@ -208,6 +326,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/settings" and isinstance(data.get("auto"), bool):
             set_flag("auto-update", data["auto"])
             return self.json(200, settings())
+        if self.path == "/api/settings" and data.get("output") in list(OUTPUTS):
+            with open(os.path.join(FLAGS, "output"), "w") as f:
+                f.write(data["output"])
+            apply_output(data["output"])
+            return self.json(200, settings())
+        if self.path == "/api/settings" and data.get("quality") in ["auto", *QUALITY]:
+            if data["quality"] != quality():
+                with open(os.path.join(FLAGS, "quality"), "w") as f:
+                    f.write(data["quality"])
+                restart_spotify()
+            return self.json(200, settings())
         if self.path == "/api/update":
             set_flag("update-now", True)
             return self.json(200, settings())
@@ -233,5 +362,14 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--new-password"]:
         new_password()
+    elif sys.argv[1:] == ["--single"]:
+        single()
+    elif sys.argv[1:2] == ["--play"] and len(sys.argv) == 3:
+        play(sys.argv[2])
+    elif sys.argv[1:] == ["--apply-quality"]:  # przed startem Spotify, bo działająca aplikacja nadpisuje swój plik
+        apply_quality()
+    elif sys.argv[1:] == ["--apply-output"]:  # po starcie dźwięku, bo alsactl przywraca domyślne przełączniki
+        if read_text(os.path.join(FLAGS, "output")) in OUTPUTS:
+            apply_output(read_text(os.path.join(FLAGS, "output")))
     else:
         ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

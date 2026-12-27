@@ -5,7 +5,8 @@ set -euo pipefail
 pomoc() {
   cat <<'P'
 Użycie:
-  player play <link lub URI>   puszcza utwór, album, playlistę lub wykonawcę
+  player play <link lub URI>   utwór: gra tylko ten jeden i kończy;
+                               playlista, album, wykonawca: gra dalej
   player play                  wznawia odtwarzanie
   player pause                 wstrzymuje
   player next                  następny utwór
@@ -71,16 +72,23 @@ case "$1" in
       else
         die "podaj link z open.spotify.com albo URI spotify:track:..."
       fi
-      odtwarzacz OpenUri "string:$URI"
+      systemctl stop spotify-single 2>/dev/null || true
+      runuser -u spotify -- /usr/bin/python3 -I /opt/spotify-player/files/panel.py --play "$URI"
+      case "$URI" in
+        spotify:track:*|spotify:episode:*)  # jeden utwór: strażnik wstrzyma na końcu
+          systemd-run --quiet --collect --unit=spotify-single --uid=spotify \
+            /usr/bin/python3 -I /opt/spotify-player/files/panel.py --single \
+            || echo "Uwaga: nie zatrzymam odtwarzania po tym utworze" >&2 ;;
+      esac
     fi
     ;;
   pause) odtwarzacz Pause ;;
-  next) odtwarzacz Next ;;
-  prev) odtwarzacz Previous ;;
+  next) systemctl stop spotify-single 2>/dev/null || true; odtwarzacz Next ;;
+  prev) systemctl stop spotify-single 2>/dev/null || true; odtwarzacz Previous ;;
   status) co_gra; exit 0 ;;
   *) pomoc >&2; exit 1 ;;
 esac
-sleep 3
+sleep 1
 STAN="$(co_gra)"
 echo "$STAN"
 if [[ "$STAN" == Gra:* ]] && ! grep -qs '^state: RUNNING' /proc/asound/card*/pcm*p/sub0/status; then
