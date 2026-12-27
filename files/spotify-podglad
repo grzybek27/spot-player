@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Włącza na 30 minut podgląd okna Spotify z nowym hasłem. "spotify-podglad stop" wyłącza go od razu.
+set -euo pipefail
+if [ "${1:-}" = stop ]; then
+  systemctl stop spotify-podglad spotify-podglad-vnc
+  echo "Podgląd wyłączony."
+  exit 0
+fi
+PASS="$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'a-hjkmnp-z2-9')"
+PASS="${PASS:0:8}"
+systemctl stop spotify-podglad spotify-podglad-vnc 2>/dev/null || true
+install -d -o spotify -g spotify -m700 /home/spotify/.podglad
+x11vnc -storepasswd "$PASS" /home/spotify/.podglad/haslo >/dev/null 2>&1
+chown spotify:spotify /home/spotify/.podglad/haslo
+chmod 600 /home/spotify/.podglad/haslo
+systemctl start spotify-podglad
+echo "Adres: http://$(hostname -I | awk '{print $1}'):6080/vnc.html"
+echo "Hasło: $PASS"
+echo "Podgląd wyłączy się sam po 30 minutach."

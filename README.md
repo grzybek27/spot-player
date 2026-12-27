@@ -2,7 +2,7 @@
 
 Kontener LXC dla Proxmoxa, w którym działa **oficjalna aplikacja Spotify** bez ekranu. Na liście urządzeń Spotify Connect widać go jak głośnik: sterujesz z telefonu, a muzyka gra z głośników podłączonych do serwera.
 
-Kontener tylko odtwarza. Nie nagrywa, nie zapisuje utworów do plików i nie ma wirtualnego wyjścia dźwięku.
+Kontener tylko odtwarza: nie nagrywa i nie zapisuje utworów do plików. Jedyne wyjście dźwięku to karta serwera.
 
 ## Wymagania
 
@@ -38,12 +38,26 @@ NONINTERACTIVE=1 var_cpu=2 var_sound=0,0 bash ct/spotify-player.sh
 | `var_onboot` | `1` | uruchamianie razem z serwerem |
 | `var_sound` | pierwsze wyjście | karta i urządzenie z `cat /proc/asound/pcm` |
 
+## Panel
+
+`http://<adres kontenera>:8080` pokazuje, co teraz gra. Podgląd widzi każdy w sieci domowej, a **Ustawienia** wymagają hasła. Nowe hasło wypisze `player password` w konsoli kontenera. Połączenie nie jest szyfrowane, więc nie wystawiaj panelu do internetu.
+
 ## Aktualizacja
 
-- W konsoli kontenera: `update` aktualizuje Spotify i system.
-- Na hoście: `bash ct/spotify-player.sh update <ID>` dodatkowo wgrywa nową wersję skryptów z tego folderu.
+Kontener pobiera nowe wersje z tego repozytorium. Repozytorium jest prywatne, więc trzeba raz dać mu dostęp do odczytu:
 
-Logowanie i głośność zostają.
+1. W konsoli kontenera wpisz `update --key`.
+2. Dodaj pokazany klucz w GitHubie: Settings → Deploy keys → Add deploy key, bez „Allow write access”.
+
+Potem w panelu, w Ustawieniach, włączysz automatyczne aktualizacje (co noc między 4:00 a 4:30, chyba że gra muzyka) albo klikniesz „Aktualizuj teraz”. Domyślnie są wyłączone. Jeśli nowa wersja się nie zainstaluje, wraca poprzednia.
+
+| Polecenie w kontenerze | Działanie |
+|---|---|
+| `update` | nowa wersja z repozytorium oraz pakiety systemu i Spotify |
+| `update --check` | tylko sprawdza |
+| `update --log` | przebieg ostatnich aktualizacji |
+
+Z hosta: `bash ct/spotify-player.sh update <ID>` wgrywa wersję z tego folderu. Logowanie, hasło i głośność zostają. Inne repozytorium ustawisz wpisem `REPO=właściciel/nazwa` w `/etc/spotify-player.conf`.
 
 ## Logowanie
 
@@ -77,13 +91,13 @@ Link skopiujesz w Spotify przez „Udostępnij”. Polecenie steruje tym urządz
 | Stan | `pct exec <ID> -- systemctl status spotify-player` |
 | Restart Spotify | `pct exec <ID> -- systemctl restart spotify-player` |
 | Głośność karty | `pct exec <ID> -- sh -c "amixer -c0 sset Master 80% && alsactl store"` |
-| Test głośników | zatrzymaj `spotify-player`, potem `pct exec <ID> -- speaker-test -c2 -t sine -l1` |
-| Czy dźwięk płynie | `cat /proc/asound/card0/pcm0p/sub0/status` (`RUNNING` podczas grania) |
+| Test głośników | `pct exec <ID> -- sh -c "systemctl stop spotify-player spotify-sound; speaker-test -c2 -t sine -l1; systemctl start spotify-player"` |
+| Czy muzyka gra | w panelu przesuwa się czas utworu i widać „Dźwięk: karta serwera” |
 
 ## Gdy coś nie działa
 
 - **Cisza:** sprawdź, czy karta pokazuje `RUNNING`, a potem głośność `Master` i gniazdo (zwykle zielone).
-- **„Spotify nie może teraz tego odtworzyć” albo propozycja importu pliku:** aplikacja nie ma dostępu do dźwięku. Sprawdź, czy jest zainstalowany pakiet `apulse` i czy żaden inny program nie zajmuje karty.
+- **„Spotify nie może teraz tego odtworzyć” albo utwór stoi na 0:00:** aplikacja nie ma dostępu do dźwięku. Sprawdź `systemctl status spotify-sound`.
 - **Karta zajęta:** wyjście może używać tylko jeden program naraz.
 - **Nie widać urządzenia w telefonie:** zaloguj się na to samo konto i sprawdź podgląd okna.
 - **Błąd odcisku klucza:** Spotify zmieniło klucz repozytorium. Sprawdź nowy na https://www.spotify.com/download/linux/ i popraw `KEY_ID` oraz `KEY_FPR` w `install/install.sh`.

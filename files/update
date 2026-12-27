@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Aktualizacja z konsoli kontenera: wpisz "update".
+#   update           nowe zmiany z repozytorium oraz nowe wersje Spotify i pakietów systemu
+#   update --check   tylko sprawdza, czy w repozytorium są zmiany
+#   update --key     klucz, który daje kontenerowi odczyt prywatnego repozytorium
+#   update --log     przebieg ostatnich aktualizacji
+#   update --auto    dla systemd: nocna aktualizacja albo "Aktualizuj teraz" z panelu
+set -Eeuo pipefail
+export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+
+APP=/opt/spotify-player
+STATE=/var/lib/spotify-player
+FLAGS=/var/lib/spotify-panel
+LOG="$STATE/update.log"
+REPO="$(sed -n 's/^REPO=//p' /etc/spotify-player.conf 2>/dev/null | tail -1)"
+REPO="${REPO:-grzybek27/spot-player}"
+export GIT_SSH_COMMAND="ssh -i $STATE/deploy-key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$APP/files/known_hosts"
+
+die() { echo "Błąd: $*" >&2; exit 1; }
+
+report() {  # report stan komunikat -> plik, który pokazuje panel
+  python3 -I - "$STATE/update-status.json" "$1" "$2" <<'P'
+import json, os, sys, time
+path, state, message = sys.argv[1:]
+with open(path + ".part", "w", encoding="utf-8") as f:
+    json.dump({"state": state, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "message": message}, f, ensure_ascii=False)
+os.chmod(path + ".part", 0o644)
+os.replace(path + ".part", path)
+P
+}
+
+show_key() {
+  echo "Klucz kontenera (tylko do odczytu):"
+  echo
+  cat "$STATE/deploy-key.pub"
+  echo
+  echo "Dodaj go na https://github.com/$REPO/settings/keys/new i nie zaznaczaj \"Allow write access\"."
+}
+
+remote_commit() { timeout 40 git ls-remote "git@github.com:$REPO.git" refs/heads/main 2>/dev/null | cut -f1; }
+
+packages() {
+  local before after
+  before="$(dpkg-query -W -f='${Version}' spotify-client)"
+  echo "Sprawdzam pakiety systemu i Spotify..."
+  dpkg --force-confold --configure -a >/dev/null
+  apt-get update -qq
+  apt-get -y -qq -o Dpkg::Options::=--force-confold --fix-broken install >/dev/null
+  apt-get -y -qq -o Dpkg::Options::=--force-confold upgrade >/dev/null
+  after="$(dpkg-query -W -f='${Version}' spotify-client)"
+  if [[ "$before" != "$after" ]]; then
+    systemctl restart spotify-player
+    echo "Nowa wersja Spotify: ${after#1:}"
+  fi
+}
+
+run_update() {
+  local remote installed
+  remote="$(remote_commit || true)"
+  installed="$(cat "$STATE/commit" 2>/dev/null || true)"
+  if [[ -z "$remote" ]]; then
+    packages
+    die "nie mam dostępu do repozytorium $REPO, zaktualizowałem tylko pakiety. Klucz pokaże: update --key"
+  fi
+  if [[ "$remote" == "$installed" ]]; then
+    packages
+    echo "Aktualne (${remote:0:7})"
+    return
+  fi
+  if [[ -n "${SKIP_FAILED:-}" && "$(cat "$STATE/failed" 2>/dev/null || true)" == "$remote" ]]; then
+    packages
+    die "wersja ${remote:0:7} już raz się nie zainstalowała, czekam na nową"
+  fi
+  echo "Pobieram wersję ${remote:0:7}..."
+  rm -rf "$APP.new"
+  timeout 120 git clone -q --depth 1 --branch main "git@github.com:$REPO.git" "$APP.new" || die "nie udało się pobrać repozytorium"
+  remote="$(git -C "$APP.new" rev-parse HEAD)"
+  bash -n "$APP.new/install/install.sh" || die "nowa wersja ma błąd w instalatorze, nic nie zmieniam"
+  rm -rf "$APP.old"; mv "$APP" "$APP.old"; mv "$APP.new" "$APP"
+  if bash "$APP/install/install.sh" update; then
+    echo "$remote" > "$STATE/commit"
+    rm -rf "$APP.old" "$STATE/failed"
+    echo "Zaktualizowano do ${remote:0:7}"
+    return
+  fi
+  echo "$remote" > "$STATE/failed"
+  echo "Nowa wersja się nie zainstalowała, wracam do poprzedniej..."
+  rm -rf "$APP"; mv "$APP.old" "$APP"
+  bash "$APP/install/install.sh" update || die "nie udało się też wrócić do poprzedniej wersji, sprawdź: update --log"
+  die "wersja ${remote:0:7} się nie zainstalowała, przywróciłem poprzednią"
+}
+
+logged() {  # na ekran i do pliku; kod wyjścia polecenia zostaje
+  { tail -n 1000 "$LOG" 2>/dev/null || true; echo "=== $(date '+%Y-%m-%d %H:%M:%S') ==="; } > "$LOG.part"
+  chmod 600 "$LOG.part"; mv -f "$LOG.part" "$LOG"
+  "$@" 2>&1 | tee -a "$LOG"
+}
+
+auto() {
+  local out state=ok skip=""
+  if [[ -e "$FLAGS/update-now" ]]; then rm -f "$FLAGS/update-now"  # najpierw: dopóki plik istnieje, systemd uruchamia aktualizację od nowa
+  elif [[ -e "$FLAGS/auto-update" ]]; then
+    skip=1
+    if grep -qs '^state: RUNNING' /proc/asound/card*/pcm*p/sub0/status; then report ok "Grała muzyka, aktualizacja przełożona na następną noc"; return; fi
+  else return 0; fi
+  report running "Trwa aktualizacja"
+  out="$(SKIP_FAILED=$skip bash /usr/bin/update 2>&1)" || state=error
+  printf '%s\n' "$out"
+  report "$state" "$(sed -E 's/\x1b\[[0-9;]*m//g' <<<"$out" | grep . | tail -1)"
+}
+
+main() {
+  [[ $EUID -eq 0 ]] || die "uruchom jako root"
+  case "${1:-}" in
+    --auto) auto ;;
+    --log) cat "$LOG" 2>/dev/null || echo "Nie było jeszcze aktualizacji" ;;
+    --key) show_key ;;
+    --check)
+      local remote; remote="$(remote_commit || true)"
+      [[ -n "$remote" ]] || die "nie mam dostępu do repozytorium $REPO. Klucz pokaże: update --key"
+      if [[ "$remote" == "$(cat "$STATE/commit" 2>/dev/null || true)" ]]; then echo "Aktualne (${remote:0:7})"; else echo "Jest nowa wersja: ${remote:0:7}"; fi ;;
+    "")
+      exec 9>/run/spotify-update.lock
+      flock -n 9 || die "aktualizacja już trwa"
+      logged run_update ;;
+    *) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 1 ;;
+  esac
+}
+main "$@"; exit

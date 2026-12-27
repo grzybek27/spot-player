@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Steruje oficjalną aplikacją Spotify z konsoli (interfejs MPRIS).
+set -euo pipefail
+
+pomoc() {
+  cat <<'P'
+Użycie:
+  player play <link lub URI>   puszcza utwór, album, playlistę lub wykonawcę
+  player play                  wznawia odtwarzanie
+  player pause                 wstrzymuje
+  player next                  następny utwór
+  player prev                  poprzedni utwór
+  player status                pokazuje, co teraz gra
+  player password              nowe hasło do ustawień w panelu
+Przykład:
+  player play "https://open.spotify.com/track/ID"
+P
+}
+
+die() { echo "Błąd: $*" >&2; exit 1; }
+
+wyslij() {
+  runuser -u spotify -- env DBUS_SESSION_BUS_ADDRESS="$BUS" dbus-send --session --print-reply --reply-timeout=8000 \
+    --dest=org.mpris.MediaPlayer2.spotify /org/mpris/MediaPlayer2 "$@"
+}
+
+odtwarzacz() { wyslij "org.mpris.MediaPlayer2.Player.$1" "${@:2}" >/dev/null || die "Spotify nie przyjęło polecenia"; }
+
+wlasciwosc() {
+  wyslij org.freedesktop.DBus.Properties.Get string:org.mpris.MediaPlayer2.Player string:"$1"
+}
+
+co_gra() {
+  local dane stan
+  stan="$(wlasciwosc PlaybackStatus | sed -n 's/.*string "\(.*\)".*/\1/p')"
+  dane="$(wlasciwosc Metadata)"
+  case "$stan" in Playing) stan="Gra" ;; Paused) stan="Pauza" ;; *) stan="Zatrzymane" ;; esac
+  echo "$stan: $(awk '
+    /string "xesam:artist"/ {a=1; next}
+    /string "xesam:title"/  {t=1; next}
+    (a || t) && /string "/ { v=$0; sub(/^[^"]*"/, "", v); sub(/"$/, "", v); if (a) {artist=v; a=0} else {title=v; t=0} }
+    END { if (title == "") print "(brak utworu)"; else print artist " - " title }' <<<"$dane")"
+}
+
+[ $# -ge 1 ] || { pomoc; exit 1; }
+case "$1" in -h|--help|pomoc) pomoc; exit 0 ;; esac
+[ "$(id -u)" = 0 ] || die "uruchom jako root"
+
+if [ "$1" = password ]; then
+  /usr/bin/python3 -I /opt/spotify-player/files/panel.py --new-password
+  echo "Panel: http://$(hostname -I | awk '{print $1}'):8080"
+  exit 0
+fi
+
+BUS=""
+for p in $(pgrep -u spotify -x spotify || true); do
+  BUS="$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -1)"
+  [ -n "$BUS" ] && break
+done
+[ -n "$BUS" ] || die "Spotify nie działa (systemctl status spotify-player)"
+
+case "$1" in
+  play)
+    if [ $# -lt 2 ]; then
+      odtwarzacz Play
+    else
+      if [[ "$2" =~ ^https://open\.spotify\.com/(intl-[a-z-]+/)?(track|album|playlist|artist|episode|show)/([A-Za-z0-9]{22})([/?#].*)?$ ]]; then
+        URI="spotify:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"
+      elif [[ "$2" =~ ^spotify:(track|album|playlist|artist|episode|show):[A-Za-z0-9]{22}$ ]]; then
+        URI="$2"
+      else
+        die "podaj link z open.spotify.com albo URI spotify:track:..."
+      fi
+      odtwarzacz OpenUri "string:$URI"
+    fi
+    ;;
+  pause) odtwarzacz Pause ;;
+  next) odtwarzacz Next ;;
+  prev) odtwarzacz Previous ;;
+  status) co_gra; exit 0 ;;
+  *) pomoc >&2; exit 1 ;;
+esac
+sleep 3
+STAN="$(co_gra)"
+echo "$STAN"
+if [[ "$STAN" == Gra:* ]] && ! grep -qs '^state: RUNNING' /proc/asound/card*/pcm*p/sub0/status; then
+  echo "Uwaga: karta serwera nic nie odbiera, więc muzyka gra pewnie na innym urządzeniu (np. telefonie)." >&2
+  echo "W aplikacji Spotify na telefonie wybierz na liście urządzeń ten kontener." >&2
+fi

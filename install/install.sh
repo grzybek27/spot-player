@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Działa wewnątrz kontenera Debian 13: install.sh install|update
-# Kopiuje go i uruchamia ct/spotify-player.sh.
+# Uruchamia go ct/spotify-player.sh albo polecenie update, z katalogu /opt/spotify-player.
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 MODE="${1:-install}"
+FILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/files"
+STATE=/var/lib/spotify-player
 CONF=/etc/spotify-player.conf
 LOG=/var/log/spotify-player-install.log
 KEY_ID=5384CE82BA52C83A
@@ -42,8 +44,8 @@ if [[ "$MODE" == update ]]; then
   quiet apt-get -y -o Dpkg::Options::=--force-confold --fix-broken install
   quiet apt-get -y -o Dpkg::Options::=--force-confold upgrade
 fi
-quiet apt-get install -y curl ca-certificates gpg alsa-utils apulse xvfb openbox dbus-x11 x11-utils
-quiet apt-get install -y --no-install-recommends x11vnc novnc websockify
+quiet apt-get install -y curl ca-certificates gpg git openssh-client python3 alsa-utils xvfb openbox dbus-x11 x11-utils
+quiet apt-get install -y --no-install-recommends pulseaudio x11vnc novnc websockify
 msg_ok "Pakiety"
 
 msg_info "Instalowanie Spotify z oficjalnego repozytorium"
@@ -64,7 +66,17 @@ id spotify &>/dev/null || useradd -m -s /usr/sbin/nologin -G audio spotify
 msg_ok "Spotify $(dpkg-query -W -f='${Version}' spotify-client | sed 's/^1://; s/\.g[0-9a-f]*$//')"
 
 msg_info "Ustawianie dźwięku"
-echo "SOUND=$CARD,$DEV" > "$CONF"
+repo="$(sed -n '/^REPO=/p' "$CONF" 2>/dev/null || true)"
+{ echo "SOUND=$CARD,$DEV"; [[ -z "$repo" ]] || echo "$repo"; } > "$CONF.part"
+mv -f "$CONF.part" "$CONF"
+# Spotify potrzebuje PulseAudio. Jedyne wyjście to karta serwera.
+quiet systemctl --global mask pulseaudio.service pulseaudio.socket
+cat > /etc/spotify-sound.pa <<A
+load-module module-alsa-sink device=hw:${CARD},${DEV} sink_name=glosniki
+load-module module-native-protocol-unix socket=/run/spotify-sound/native auth-anonymous=0
+load-module module-suspend-on-idle timeout=5
+set-default-sink glosniki
+A
 cat > /etc/asound.conf <<A
 pcm.!default { type plug slave.pcm "hw:${CARD},${DEV}" }
 ctl.!default { type hw card ${CARD} }
@@ -87,18 +99,33 @@ Restart=on-failure
 WantedBy=multi-user.target
 A
 
-cat > /etc/systemd/system/spotify-player.service <<A
+cat > /etc/systemd/system/spotify-sound.service <<A
+[Unit]
+Description=Dźwięk Spotify na kartę serwera (PulseAudio)
+[Service]
+User=spotify
+RuntimeDirectory=spotify-sound
+RuntimeDirectoryMode=0700
+Environment=HOME=/home/spotify PULSE_RUNTIME_PATH=/run/spotify-sound
+ExecStartPre=-+/usr/sbin/alsactl restore ${CARD}
+ExecStart=/usr/bin/pulseaudio -n -F /etc/spotify-sound.pa --daemonize=no --use-pid-file=no --exit-idle-time=-1 --disallow-exit --realtime=no --high-priority=no --log-target=stderr
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+A
+
+cat > /etc/systemd/system/spotify-player.service <<'A'
 [Unit]
 Description=Oficjalna aplikacja Spotify (głośnik Connect)
-Requires=spotify-screen.service
-After=spotify-screen.service network-online.target
+Requires=spotify-screen.service spotify-sound.service
+After=spotify-screen.service spotify-sound.service network-online.target
 Wants=network-online.target
 [Service]
 User=spotify
-Environment=DISPLAY=:7 HOME=/home/spotify
-ExecStartPre=-+/usr/sbin/alsactl restore ${CARD}
+Environment=DISPLAY=:7 HOME=/home/spotify PULSE_SERVER=unix:/run/spotify-sound/native
 ExecStartPre=/bin/sleep 2
-ExecStart=/usr/bin/dbus-run-session -- /usr/bin/apulse /usr/bin/spotify
+ExecStart=/usr/bin/dbus-run-session -- /usr/bin/spotify
 Restart=on-failure
 RestartSec=10
 [Install]
@@ -127,143 +154,52 @@ ExecStart=/usr/bin/websockify --web /usr/share/novnc 6080 127.0.0.1:5907
 RuntimeMaxSec=1800
 A
 
-cat > /usr/bin/spotify-podglad <<'PODGLAD_KONIEC'
-#!/usr/bin/env bash
-# Włącza na 30 minut podgląd okna Spotify z nowym hasłem. "spotify-podglad stop" wyłącza go od razu.
-set -euo pipefail
-if [ "${1:-}" = stop ]; then
-  systemctl stop spotify-podglad spotify-podglad-vnc
-  echo "Podgląd wyłączony."
-  exit 0
-fi
-PASS="$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'a-hjkmnp-z2-9')"
-PASS="${PASS:0:8}"
-systemctl stop spotify-podglad spotify-podglad-vnc 2>/dev/null || true
-install -d -o spotify -g spotify -m700 /home/spotify/.podglad
-x11vnc -storepasswd "$PASS" /home/spotify/.podglad/haslo >/dev/null 2>&1
-chown spotify:spotify /home/spotify/.podglad/haslo
-chmod 600 /home/spotify/.podglad/haslo
-systemctl start spotify-podglad
-echo "Adres: http://$(hostname -I | awk '{print $1}'):6080/vnc.html"
-echo "Hasło: $PASS"
-echo "Podgląd wyłączy się sam po 30 minutach."
-PODGLAD_KONIEC
-
-cat > /usr/bin/player <<'PLAYER_KONIEC'
-#!/usr/bin/env bash
-# Steruje oficjalną aplikacją Spotify z konsoli (interfejs MPRIS).
-set -euo pipefail
-
-pomoc() {
-  cat <<'P'
-Użycie:
-  player play <link lub URI>   puszcza utwór, album, playlistę lub wykonawcę
-  player play                  wznawia odtwarzanie
-  player pause                 wstrzymuje
-  player next                  następny utwór
-  player prev                  poprzedni utwór
-  player status                pokazuje, co teraz gra
-Przykład:
-  player play "https://open.spotify.com/track/ID"
-P
-}
-
-die() { echo "Błąd: $*" >&2; exit 1; }
-
-wyslij() {
-  runuser -u spotify -- env DBUS_SESSION_BUS_ADDRESS="$BUS" dbus-send --session --print-reply --reply-timeout=8000 \
-    --dest=org.mpris.MediaPlayer2.spotify /org/mpris/MediaPlayer2 "$@"
-}
-
-odtwarzacz() { wyslij "org.mpris.MediaPlayer2.Player.$1" "${@:2}" >/dev/null || die "Spotify nie przyjęło polecenia"; }
-
-wlasciwosc() {
-  wyslij org.freedesktop.DBus.Properties.Get string:org.mpris.MediaPlayer2.Player string:"$1"
-}
-
-co_gra() {
-  local dane stan
-  stan="$(wlasciwosc PlaybackStatus | sed -n 's/.*string "\(.*\)".*/\1/p')"
-  dane="$(wlasciwosc Metadata)"
-  case "$stan" in Playing) stan="Gra" ;; Paused) stan="Pauza" ;; *) stan="Zatrzymane" ;; esac
-  echo "$stan: $(awk '
-    /string "xesam:artist"/ {a=1; next}
-    /string "xesam:title"/  {t=1; next}
-    (a || t) && /string "/ { v=$0; sub(/^[^"]*"/, "", v); sub(/"$/, "", v); if (a) {artist=v; a=0} else {title=v; t=0} }
-    END { if (title == "") print "(brak utworu)"; else print artist " - " title }' <<<"$dane")"
-}
-
-[ $# -ge 1 ] || { pomoc; exit 1; }
-case "$1" in -h|--help|pomoc) pomoc; exit 0 ;; esac
-[ "$(id -u)" = 0 ] || die "uruchom jako root"
-
-BUS=""
-for p in $(pgrep -u spotify -x spotify || true); do
-  BUS="$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -1)"
-  [ -n "$BUS" ] && break
-done
-[ -n "$BUS" ] || die "Spotify nie działa (systemctl status spotify-player)"
-
-case "$1" in
-  play)
-    if [ $# -lt 2 ]; then
-      odtwarzacz Play
-    else
-      if [[ "$2" =~ ^https://open\.spotify\.com/(intl-[a-z-]+/)?(track|album|playlist|artist|episode|show)/([A-Za-z0-9]{22})([/?#].*)?$ ]]; then
-        URI="spotify:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"
-      elif [[ "$2" =~ ^spotify:(track|album|playlist|artist|episode|show):[A-Za-z0-9]{22}$ ]]; then
-        URI="$2"
-      else
-        die "podaj link z open.spotify.com albo URI spotify:track:..."
-      fi
-      odtwarzacz OpenUri "string:$URI"
-    fi
-    ;;
-  pause) odtwarzacz Pause ;;
-  next) odtwarzacz Next ;;
-  prev) odtwarzacz Previous ;;
-  status) co_gra; exit 0 ;;
-  *) pomoc >&2; exit 1 ;;
-esac
-sleep 3
-STAN="$(co_gra)"
-echo "$STAN"
-if [[ "$STAN" == Gra:* ]] && ! grep -qs '^state: RUNNING' /proc/asound/card*/pcm*p/sub0/status; then
-  echo "Uwaga: karta serwera nic nie odbiera, więc muzyka gra pewnie na innym urządzeniu (np. telefonie)." >&2
-  echo "W aplikacji Spotify na telefonie wybierz na liście urządzeń ten kontener." >&2
-fi
-PLAYER_KONIEC
-
-cat > /usr/bin/update <<'A'
-#!/usr/bin/env bash
-# Aktualizuje Spotify i system w tym kontenerze.
-set -euo pipefail
-export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
-[ "$(id -u)" = 0 ] || { echo "Uruchom jako root" >&2; exit 1; }
-wersja() { dpkg-query -W -f='${Version}' spotify-client; }
-przed="$(wersja)"
-echo "Aktualizuję pakiety..."
-dpkg --force-confold --configure -a >/dev/null
-apt-get update -qq
-apt-get -y -qq -o Dpkg::Options::=--force-confold --fix-broken install >/dev/null
-apt-get -y -qq -o Dpkg::Options::=--force-confold upgrade >/dev/null
-po="$(wersja)"
-if [ "$przed" = "$po" ]; then
-  echo "Spotify jest aktualne ($po)."
-else
-  systemctl restart spotify-player
-  echo "Zaktualizowano Spotify: $przed -> $po"
-fi
-A
-chmod 755 /usr/bin/spotify-podglad /usr/bin/player /usr/bin/update
+install -m755 "$FILES/player" "$FILES/spotify-podglad" "$FILES/update" /usr/bin/
 rm -f /usr/bin/spotify-graj  # poprzednia nazwa polecenia player
+
+install -d -m755 "$STATE"
+install -d -m755 -o spotify -g spotify /var/lib/spotify-panel
+if [[ ! -f "$STATE/deploy-key" ]]; then
+  quiet ssh-keygen -q -t ed25519 -N "" -C spotify-player -f "$STATE/deploy-key"
+fi
+install -m644 "$FILES/spotify-panel.service" /etc/systemd/system/spotify-panel.service
+
+cat > /etc/systemd/system/spotify-update.service <<'A'
+[Unit]
+Description=Aktualizacja Spotify Player z repozytorium
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/update --auto
+TimeoutStartSec=30min
+A
+
+cat > /etc/systemd/system/spotify-update.path <<'A'
+[Unit]
+Description=Aktualizuj teraz (z panelu)
+[Path]
+PathExists=/var/lib/spotify-panel/update-now
+[Install]
+WantedBy=multi-user.target
+A
+
+cat > /etc/systemd/system/spotify-update.timer <<'A'
+[Unit]
+Description=Nocna aktualizacja, jeśli jest włączona w panelu
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=30min
+[Install]
+WantedBy=timers.target
+A
 
 cat > /etc/profile.d/spotify-player.sh <<'A'
 if [ -t 1 ]; then
   printf '\n  Spotify Player\n'
   printf '    player play "link"    puszcza utwór, album lub playlistę (samo player: pomoc)\n'
   printf '    spotify-podglad       okno Spotify w przeglądarce, np. do logowania\n'
-  printf '    update                aktualizacja\n\n'
+  printf '    player password       hasło do ustawień w panelu\n    update                aktualizacja\n\n  Panel: http://%s:8080\n\n' "$(hostname -I | awk '{print $1}')"
 fi
 A
 
@@ -276,13 +212,23 @@ ExecStart=-/sbin/agetty --autologin root --noclear --keep-baud tty%I 115200,3840
 A
 systemctl daemon-reload
 systemctl restart container-getty@1.service
-quiet systemctl enable spotify-screen spotify-player
+quiet systemctl enable spotify-screen spotify-sound spotify-player spotify-panel spotify-update.path spotify-update.timer
 msg_ok "Usługi i polecenia"
 
 msg_info "Uruchamianie Spotify"
-systemctl restart spotify-screen spotify-player
+systemctl stop spotify-player 2>/dev/null || true
+systemctl restart spotify-screen spotify-sound spotify-update.path spotify-update.timer
+systemctl start spotify-player
+# Panel startuje od nowa tylko po zmianie, bo restart wylogowuje z ustawień.
+sum="$(cat "$FILES/panel.py" "$FILES/spotify-panel.service" | sha256sum)"
+if [[ "$sum" != "$(cat "$STATE/panel.sum" 2>/dev/null || true)" ]] || ! systemctl is-active --quiet spotify-panel; then
+  systemctl restart spotify-panel
+  echo "$sum" > "$STATE/panel.sum"
+fi
 sleep 6
-systemctl is-active --quiet spotify-player || { msg_error "Spotify się nie uruchomiło: journalctl -u spotify-player"; exit 1; }
+for s in spotify-sound spotify-player spotify-panel; do
+  systemctl is-active --quiet "$s" || { msg_error "Usługa $s nie działa: journalctl -u $s"; exit 1; }
+done
 quiet apt-get -y autoremove
 quiet apt-get clean
 rm -f /etc/dpkg/dpkg.cfg.d/spotify-player-install

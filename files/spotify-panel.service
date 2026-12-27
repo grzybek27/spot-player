@@ -1,0 +1,13 @@
+[Unit]
+Description=Panel "co teraz gra" (port 8080, podgląd i ustawienia)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=spotify
+ExecStart=/usr/bin/python3 -I /opt/spotify-player/files/panel.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+MemoryMax=128M
+[Install]
+WantedBy=multi-user.target

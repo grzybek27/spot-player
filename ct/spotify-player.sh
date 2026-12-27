@@ -145,10 +145,19 @@ wait_for_network() {
 }
 
 run_installer() {  # run_installer CTID install|update [karta] [urządzenie]
-  pct push "$1" "$INSTALLER" /root/install.sh
+  local pkg commit=""
+  pkg=$(mktemp)
+  tar -C "$ROOT_DIR" -czf "$pkg" --owner=0 --group=0 ct install files README.md
+  # Znany commit tylko z czystego repozytorium; bez niego kontener pobierze najnowszą wersję przy pierwszej aktualizacji.
+  if [[ -d "$ROOT_DIR/.git" ]] && command -v git >/dev/null && [[ -z "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null || echo brudne)" ]]; then
+    commit=$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)
+  fi
+  pct push "$1" "$pkg" /root/spotify-player.tar.gz
+  rm -f "$pkg"
+  pct exec "$1" -- sh -c 'rm -rf /opt/spotify-player && mkdir -p /opt/spotify-player /var/lib/spotify-player && tar -xzf /root/spotify-player.tar.gz -C /opt/spotify-player && rm -f /root/spotify-player.tar.gz'
   pct exec "$1" -- env LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    CARD="${3:-}" DEV="${4:-}" bash /root/install.sh "$2"
-  pct exec "$1" -- rm -f /root/install.sh
+    CARD="${3:-}" DEV="${4:-}" bash /opt/spotify-player/install/install.sh "$2"
+  pct exec "$1" -- sh -c 'if [ -n "$1" ]; then echo "$1" > /var/lib/spotify-player/commit; else rm -f /var/lib/spotify-player/commit; fi' sh "$commit"
 }
 
 do_install() {
@@ -174,7 +183,10 @@ do_install() {
   CREATED=""
   printf '\n %s%s gotowy!%s\n' "$GN" "$APP" "$CL"
   printf ' Zaloguj się do Spotify: %spct exec %s -- spotify-podglad%s\n' "$BD" "$CTID" "$CL"
-  printf ' Potem puść coś:         %spct exec %s -- player play "link ze Spotify"%s\n\n' "$BD" "$CTID" "$CL"
+  printf ' Potem puść coś:         %spct exec %s -- player play "link ze Spotify"%s\n' "$BD" "$CTID" "$CL"
+  printf ' Panel:                  %shttp://%s:8080%s\n' "$BD" "$(pct exec "$CTID" -- hostname -I | awk '{print $1}')" "$CL"
+  printf ' Hasło do ustawień:      %spct exec %s -- player password%s\n' "$BD" "$CTID" "$CL"
+  printf ' Aktualizacje z repo:    %spct exec %s -- update --key%s\n\n' "$BD" "$CTID" "$CL"
 }
 
 our_cts() {
