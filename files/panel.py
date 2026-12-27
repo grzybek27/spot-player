@@ -172,6 +172,24 @@ def play(uri):
         command("Play")
 
 
+def restart():
+    """Bieżący utwór od początku; strażnik, kolejka i playlista działają dalej. False, gdy nie ma czego puścić."""
+    now = read_now()
+    uri = parse_link(now["url"])
+    if not uri:
+        return False
+    began = time.monotonic()
+    if now["state"] != "playing":
+        command("Play")
+    while time.monotonic() < began + 4:
+        command("SetPosition", "objpath:/com/spotify/%s/%s" % tuple(uri.split(":")[1:]), "int64:0")
+        time.sleep(0.3)
+        now = read_now()
+        if parse_link(now["url"]) != uri or now["position"] <= time.monotonic() - began + 1:
+            break
+    return True
+
+
 def finish(track):
     """Wstrzymuje i zapamiętuje, który utwór dobiegł końca (oraz na czym stoi teraz Spotify)."""
     command("Pause")
@@ -387,6 +405,7 @@ class Queue:
     def __init__(self):
         self.lock, self.playing = threading.RLock(), threading.Lock()
         self.run, self.state, self.until, self.hold, self.go = 0, "idle", 0.0, False, False
+        self.last = None
         try:
             self.items = json.loads(read_text(os.path.join(FLAGS, "queue.json")) or "[]")
         except ValueError:
@@ -448,6 +467,16 @@ class Queue:
                 self.state, self.hold = "playing", False
                 threading.Thread(target=self.work, args=(self.run,), daemon=True).start()
 
+    def repeat(self):
+        """W przerwie: ostatni utwór jeszcze raz, a potem kolejka idzie dalej."""
+        with self.lock:
+            if self.state != "break" or not self.last:
+                return False
+            if not self.go:
+                self.items.insert(0, self.last)
+                self.go = True
+            return True
+
     def set_hold(self, on):
         """Zatrzymuje odliczanie; po wznowieniu przerwa liczy się od początku."""
         with self.lock:
@@ -464,6 +493,7 @@ class Queue:
                         self.state = "idle"
                         return
                     item, self.state = self.items.pop(0), "playing"
+                    self.last = item
                     self.save()
                 play(item["uri"])
             ended = single() if run == self.run else False
@@ -714,6 +744,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, settings())
         if self.path == "/api/play" and isinstance(data.get("link"), str):
             uri = parse_link(data["link"])
+            if not data["link"].strip():  # bez linku: to, co jest, od początku
+                now = read_state()
+                if not parse_link(now["url"]):
+                    return self.json(400, {"error": "Nie ma czego odtworzyć od początku. Wklej link ze Spotify."})
+                if queue.repeat():
+                    pass
+                elif now["state"] == "finished":
+                    play_in_background(parse_link(now["url"]))
+                else:
+                    threading.Thread(target=restart, daemon=True).start()
+                return self.json(200, {})
             if not uri:
                 return self.json(400, {"error": "To nie jest link do Spotify. W Spotify wybierz Udostępnij → Kopiuj link."})
             queue.stop()
@@ -807,6 +848,12 @@ if __name__ == "__main__":
         print_status()
     elif sys.argv[1:] == ["--status-full"]:
         print_status(full=True)
+    elif sys.argv[1:] == ["--restart"]:  # po zakończonym utworze wypisuje jego URI: trzeba go puścić od nowa ze strażnikiem
+        state = read_state()
+        if state["state"] == "finished" and parse_link(state["url"]):
+            print(parse_link(state["url"]))
+        elif not restart():
+            sys.exit("Błąd: nie ma czego odtworzyć od początku, podaj link")
     elif sys.argv[1:] == ["--single"]:
         single()
     elif sys.argv[1:2] == ["--play"] and len(sys.argv) == 3:

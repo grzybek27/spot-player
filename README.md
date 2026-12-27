@@ -37,7 +37,7 @@ Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz
 
 ## Panel
 
-`http://<adres kontenera>:8080` pokazuje, co teraz gra. Podgląd widzi każdy w sieci domowej, a sterowanie i **Ustawienia** wymagają zalogowania (raz na 12 godzin). Żeby coś puścić, wklej link ze Spotify i kliknij **Play**. Login i hasło podajesz w okienku przy instalacji, a zmienisz je poleceniem `player password` w konsoli kontenera. Połączenie nie jest szyfrowane, więc nie wystawiaj panelu do internetu.
+`http://<adres kontenera>:8080` pokazuje, co teraz gra. Podgląd widzi każdy w sieci domowej, a sterowanie i **Ustawienia** wymagają zalogowania (raz na 12 godzin). Żeby coś puścić, wklej link ze Spotify i kliknij **Play**. Play bez linku puszcza bieżący utwór od początku. Login i hasło podajesz w okienku przy instalacji, a zmienisz je poleceniem `player password` w konsoli kontenera. Połączenie nie jest szyfrowane, więc nie wystawiaj panelu do internetu.
 
 Obok jest **kolejka** utworów z przerwą między nimi, np. na przygotowanie się do kolejnego układu tanecznego. W przerwie widać odliczanie; można je zatrzymać albo zacząć od razu. Długość przerwy (domyślnie 5 s, do 10 minut) zmienisz w Ustawieniach. Do kolejki wkleisz kilka linków naraz: do utworów, publicznych playlist i albumów. Z playlisty Spotify podaje pierwsze 100 utworów; resztę, tak jak utwory z playlisty prywatnej, zaznacz w Spotify, skopiuj i wklej.
 
@@ -77,7 +77,8 @@ W konsoli kontenera w panelu Proxmoxa, która loguje się sama (z hosta: `pct ex
 player play "https://open.spotify.com/track/ID"      # tylko ten utwór, potem koniec
 player play "https://open.spotify.com/playlist/ID"   # cała playlista (tak samo album i wykonawca)
 player pause
-player play      # wznawia
+player play      # ten sam utwór od początku
+player resume    # wznawia od miejsca zatrzymania
 player next
 player prev
 player status    # utwór, czas, kolejka, dźwięk, usługi i wersje

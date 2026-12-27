@@ -7,7 +7,8 @@ pomoc() {
 Użycie:
   player play <link lub URI>   utwór: gra tylko ten jeden i kończy;
                                playlista, album, wykonawca: gra dalej
-  player play                  wznawia odtwarzanie
+  player play                  ten sam utwór od początku
+  player resume                wznawia od miejsca zatrzymania
   player pause                 wstrzymuje
   player next                  następny utwór
   player prev                  poprzedni utwór
@@ -62,8 +63,10 @@ done
 case "$1" in
   play)
     if [ $# -lt 2 ]; then
-      odtwarzacz Play
-    else
+      ZNOWU="$(runuser -u spotify -- /usr/bin/python3 -I /opt/spotify-player/files/panel.py --restart)" || exit 1
+      [ -z "$ZNOWU" ] || set -- play "$ZNOWU"
+    fi
+    if [ $# -ge 2 ]; then
       if [[ "$2" =~ ^https://open\.spotify\.com/(intl-[a-z-]+/)?(track|album|playlist|artist|episode|show)/([A-Za-z0-9]{22})([/?#].*)?$ ]]; then
         URI="spotify:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"
       elif [[ "$2" =~ ^spotify:(track|album|playlist|artist|episode|show):[A-Za-z0-9]{22}$ ]]; then
@@ -82,6 +85,7 @@ case "$1" in
     fi
     ;;
   pause) odtwarzacz Pause ;;
+  resume) odtwarzacz Play ;;
   next) systemctl stop spotify-single 2>/dev/null || true; rm -f /var/lib/spotify-panel/single; odtwarzacz Next ;;
   prev) systemctl stop spotify-single 2>/dev/null || true; rm -f /var/lib/spotify-panel/single; odtwarzacz Previous ;;
   *) pomoc >&2; exit 1 ;;
