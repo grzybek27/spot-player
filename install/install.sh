@@ -82,7 +82,8 @@ pcm.!default { type plug slave.pcm "hw:${CARD},${DEV}" }
 ctl.!default { type hw card ${CARD} }
 A
 if [[ "$MODE" == install ]]; then
-  quiet amixer -c"$CARD" sset Master 60% unmute || true  # wyjścia HDMI nie mają regulatora Master
+  # Pełny poziom, głośność reguluje się w Spotify albo na wzmacniaczu lub mikserze. HDMI nie ma tych regulatorów.
+  for c in Master Front Headphone; do quiet amixer -c"$CARD" sset "$c" 100% unmute || true; done
 fi
 quiet alsactl store "$CARD" || true
 msg_ok "Wyjście dźwięku $CARD,$DEV"

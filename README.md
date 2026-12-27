@@ -88,7 +88,7 @@ Link skopiujesz w Spotify przez „Udostępnij”. Polecenie steruje tym urządz
 |---|---|
 | Stan | `pct exec <ID> -- systemctl status spotify-player` |
 | Restart Spotify | `pct exec <ID> -- systemctl restart spotify-player` |
-| Głośność karty | `pct exec <ID> -- sh -c "amixer -c0 sset Master 80% && alsactl store"` |
+| Głośność karty (domyślnie 100%) | `pct exec <ID> -- sh -c "amixer -c0 sset Master 50% && alsactl store"` |
 | Test głośników | `pct exec <ID> -- sh -c "systemctl stop spotify-player spotify-sound; speaker-test -c2 -t sine -l1; systemctl start spotify-player"` |
 | Czy muzyka gra | w panelu przesuwa się czas utworu i widać „Dźwięk: karta serwera” |
 
