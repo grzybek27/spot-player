@@ -1,0 +1,7 @@
+#!/bin/sh
+# Uruchamiany przez usługę spotify-player jako root, w osobnej przestrzeni nazw UTS (unshare --uts).
+# Spotify przedstawia się nazwą komputera, więc nazwa z Ustawień panelu obowiązuje tylko dla niego.
+/usr/bin/python3 -I /opt/spotify-player/files/panel.py --apply-name || echo "Nazwa odtwarzacza nie została zmieniona" >&2
+# Blokada zapisana pod poprzednią nazwą nie pozwoliłaby aplikacji wystartować.
+rm -f /home/spotify/.cache/spotify/Singleton* /home/spotify/.config/spotify/Singleton*
+exec /usr/bin/setpriv --reuid=spotify --regid=spotify --init-groups /usr/bin/dbus-run-session -- /usr/bin/spotify

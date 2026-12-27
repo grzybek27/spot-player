@@ -8,6 +8,6 @@ ExecStart=/usr/bin/python3 -I /opt/spotify-player/files/panel.py
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
-MemoryMax=128M
+MemoryMax=512M
 [Install]
 WantedBy=multi-user.target

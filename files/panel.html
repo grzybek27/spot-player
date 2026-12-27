@@ -33,7 +33,7 @@ textarea{width:100%;font:inherit;color:inherit;border:1px solid var(--line);bord
 #brk{margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--line)}
 #qlist{margin:0 0 14px;padding:0;list-style:none;max-height:320px;overflow:auto;counter-reset:q}
 #qlist li{display:flex;gap:10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line);counter-increment:q}
-#qlist li::before{content:counter(q);color:var(--mut);font-size:13px;min-width:1.4em;text-align:right}
+#qlist .more{color:var(--mut)}#qlist li:not(.more)::before{content:counter(q);color:var(--mut);font-size:13px;min-width:1.4em;text-align:right}
 #qlist span{flex:1;min-width:0;overflow-wrap:anywhere}#qempty{margin:0 0 14px}#qadd{margin-top:16px}
 #settings{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 h2{margin:0 0 12px;font-size:18px}
@@ -64,6 +64,9 @@ code{overflow-wrap:anywhere;font-size:12px}
 <form id="login" hidden><input id="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Login" placeholder="Login" required><input id="pass" type="password" autocomplete="current-password" aria-label="Hasło" placeholder="Hasło" required><button class="main">Zaloguj</button></form>
 <div id="opts" hidden>
 <fieldset id="outs" hidden><legend>Wyjście dźwięku</legend></fieldset>
+<label class="pick" for="name">Nazwa odtwarzacza na liście urządzeń Spotify</label>
+<form id="namef"><input id="name" type="text" maxlength="64" autocomplete="off" spellcheck="false"><button>Zapisz</button></form>
+<p class="hint" id="nameh">Po zmianie Spotify uruchamia się ponownie, więc muzyka przestaje grać. Puste pole przywraca nazwę kontenera.</p>
 <label class="pick" for="gap">Przerwa między utworami w kolejce (sekundy)</label>
 <form id="gapf"><input id="gap" type="number" min="0" max="600" step="1" inputmode="numeric" required><button>Zapisz</button></form>
 <p class="hint" id="gaph">Od 0 do 600. Zmiana działa od następnej przerwy.</p>
@@ -90,11 +93,12 @@ function brk(){const q=d.queue,on=q.state==='break';$('brk').hidden=!on;if(!on)r
  const s=Math.max(0,q.left-(performance.now()-at)/1000);
  $('cnt').textContent=q.hold?'Przerwa: czekam na Was':'Następny za '+t(Math.ceil(s));$('qhold').textContent=q.hold?'Odliczaj od nowa':'Zatrzymaj odliczanie'}
 let qkey='';
-function drawq(){const q=d.queue,n=q.items.length,k=JSON.stringify(q.items);$('qn').textContent=n?'('+songs(n)+')':'';$('qempty').hidden=n>0;
+function drawq(){const q=d.queue,n=q.total,k=JSON.stringify([n,q.items]);$('qn').textContent=n?'('+songs(n)+')':'';$('qempty').hidden=n>0;
  $('qstart').hidden=!n||q.state==='break';$('qstart').textContent=q.state==='playing'?'Następny teraz':'Graj kolejkę';$('qclear').hidden=!n;
  if(k===qkey)return;qkey=k;$('qlist').replaceChildren(...q.items.map(i=>{const l=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');
   s.textContent=i.title||'Wczytuję tytuł...';b.type='button';b.className='text';b.textContent='Usuń';b.setAttribute('aria-label','Usuń z kolejki: '+i.title);
-  b.onclick=()=>control('queue',{action:'remove',id:i.id});l.append(s,b);return l}))}
+  b.onclick=()=>control('queue',{action:'remove',id:i.id});l.append(s,b);return l}));
+ if(n>q.items.length){const l=document.createElement('li');l.className='more';l.textContent='i jeszcze '+songs(n-q.items.length);$('qlist').append(l)}}
 function show(){drawq();const on=d.state==='playing';
  $('state').textContent=d.queue.state==='break'?'Przerwa':{playing:'Teraz gra',paused:'Pauza',finished:'Zakończono',stopped:'Nic nie gra',offline:'Spotify nie działa'}[d.state];
  $('state').className=on?'on':'';$('toggle').hidden=!d.title||d.queue.state==='break';$('toggle').textContent=on?'Pauza':d.state==='finished'?'Od początku':'Wznów';$('track').hidden=!d.title;
@@ -118,7 +122,7 @@ function outs(j){const l=j.outputs||[];$('outs').hidden=!l.length;
 async function api(p,b){const r=await fetch('api/'+p,b===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
  const j=await r.json().catch(()=>({}));if(!r.ok&&r.status!==401)throw Error(j.error||'Błąd '+r.status);return[r.status,j]}
 function opts(s,j){const ok=s===200;$('opts').hidden=!ok;$('login').hidden=ok||j.password_set===false;$('nopass').hidden=ok||j.password_set!==false;clearTimeout(timer);
- if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';outs(j);if(document.activeElement!==$('gap'))$('gap').value=j.gap;if(document.activeElement!==$('quality'))$('quality').value=j.quality;$('auto').checked=j.auto;$('now').disabled=run;
+ if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';outs(j);if(document.activeElement!==$('gap'))$('gap').value=j.gap;if(document.activeElement!==$('name'))$('name').value=j.name;if(document.activeElement!==$('quality'))$('quality').value=j.quality;$('auto').checked=j.auto;$('now').disabled=run;
  $('ver').textContent=j.commit?'Zainstalowana wersja: '+j.commit:'';
  $('upd').className='note'+(u.state==='error'&&!run?' err':'');
  $('upd').textContent=run?'Trwa aktualizacja. Muzyka może na chwilę przerwać.':u.message?'Ostatnio ('+new Date(u.at).toLocaleString('pl')+'): '+u.message:'';
@@ -140,6 +144,7 @@ $('toggle').onclick=()=>control(d&&d.state==='playing'?'pause':'resume',{});
 $('gear').onclick=()=>{const h=$('settings').hidden;$('settings').hidden=!h;$('gear').setAttribute('aria-expanded',h);if(h)refresh();else clearTimeout(timer)};
 $('login').onsubmit=e=>{e.preventDefault();act(async()=>{const r=await api('login',{user:$('user').value,password:$('pass').value});$('pass').value='';if(r[0]===200&&want)control(...want);return r})};
 $('auto').onchange=()=>{const v=$('auto').checked;act(()=>api('settings',{auto:v})).then(r=>{if(r===false)$('auto').checked=!v})};
+$('namef').onsubmit=e=>{e.preventDefault();$('name').blur();act(()=>api('settings',{name:$('name').value})).then(r=>{if(r!==false)$('nameh').textContent='Zapisano. Za chwilę wybierz tę nazwę na liście urządzeń w Spotify.'})};
 $('gapf').onsubmit=e=>{e.preventDefault();$('gap').blur();const v=Number($('gap').value);act(()=>api('settings',{gap:v})).then(r=>{if(r!==false)$('gaph').textContent='Zapisano: '+v+' s. Zmiana działa od następnej przerwy.'})};
 $('quality').onchange=()=>{const v=$('quality').value;$('quality').blur();act(()=>api('settings',{quality:v})).then(r=>{if(r===false)refresh()})};
 $('now').onclick=()=>act(()=>api('update',{}));

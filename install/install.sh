@@ -45,7 +45,7 @@ if [[ "$MODE" == update ]]; then
   quiet apt-get -y -o Dpkg::Options::=--force-confold upgrade
 fi
 quiet apt-get install -y curl ca-certificates gpg git openssh-client python3 alsa-utils xvfb openbox dbus-x11 x11-utils
-quiet apt-get install -y --no-install-recommends pulseaudio x11vnc novnc websockify
+quiet apt-get install -y --no-install-recommends pulseaudio x11vnc novnc websockify xdotool xclip
 msg_ok "Pakiety"
 
 msg_info "Instalowanie Spotify z oficjalnego repozytorium"
@@ -128,7 +128,7 @@ User=spotify
 Environment=DISPLAY=:7 HOME=/home/spotify PULSE_SERVER=unix:/run/spotify-sound/native
 ExecStartPre=/bin/sleep 2
 ExecStartPre=-/usr/bin/python3 -I /opt/spotify-player/files/panel.py --apply-quality
-ExecStart=/usr/bin/dbus-run-session -- /usr/bin/spotify
+ExecStart=+/usr/bin/unshare --uts /bin/sh /opt/spotify-player/files/start-spotify
 Restart=always
 RestartSec=3
 [Install]
