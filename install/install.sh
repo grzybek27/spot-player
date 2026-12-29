@@ -44,7 +44,7 @@ if [[ "$MODE" == update ]]; then
   quiet apt-get -y -o Dpkg::Options::=--force-confold --fix-broken install
   quiet apt-get -y -o Dpkg::Options::=--force-confold upgrade
 fi
-quiet apt-get install -y curl ca-certificates gpg git openssh-client python3 alsa-utils xvfb openbox dbus-x11 x11-utils
+quiet apt-get install -y curl ca-certificates gpg git openssh-client python3 alsa-utils xvfb openbox dbus-x11 x11-utils tzdata pulseaudio-utils
 quiet apt-get install -y --no-install-recommends pulseaudio x11vnc novnc websockify xdotool xclip
 msg_ok "Pakiety"
 

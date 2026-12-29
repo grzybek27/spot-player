@@ -12,7 +12,8 @@ Użycie:
   player pause                 wstrzymuje
   player next                  następny utwór
   player prev                  poprzedni utwór
-  player status                wszystko o odtwarzaniu: utwór, kolejka, dźwięk, system
+  player status                wszystko o odtwarzaniu: utwór, kolejka, plan, dźwięk, system
+  player status --json         to samo dla programów, z dokładnym czasem następnego startu
   player password              ustawia login i hasło do panelu
 Przykład:
   player play "https://open.spotify.com/track/ID"
@@ -50,8 +51,17 @@ if [ "$1" = password ]; then
 fi
 
 if [ "$1" = status ]; then  # działa też, gdy Spotify nie odpowiada
-  exec runuser -u spotify -- /usr/bin/python3 -I /opt/spotify-player/files/panel.py --status-full
+  case "${2:-}" in
+    "") WIDOK=--status-full ;;
+    --json) WIDOK=--status-json ;;
+    *) die "nieznana opcja: $2" ;;
+  esac
+  exec runuser -u spotify -- /usr/bin/python3 -I /opt/spotify-player/files/panel.py "$WIDOK"
 fi
+
+case "$1" in play|resume|next|prev)
+  runuser -u spotify -- /usr/bin/python3 -I /opt/spotify-player/files/panel.py --allowed || exit 1 ;;
+esac
 
 BUS=""
 for p in $(pgrep -u spotify -x spotify || true); do

@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
 """Panel "co teraz gra" i ustawienia aktualizacji. Dane z aplikacji Spotify przez MPRIS."""
-import base64, glob, hashlib, hmac, json, os, re, secrets, shutil, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
+import array, base64, datetime, glob, hashlib, hmac, json, math, os, random, re, secrets, shutil, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
 
 PORT = 8080
 STATE = "/var/lib/spotify-player"   # pisze tylko root: hasło, stan i przebieg aktualizacji
@@ -360,15 +361,43 @@ def status_playback(now, more):
         ("Można: przewijać", yes.get(more.get("CanSeek")))])
 
 
-def status_queue():
-    rows = [("Przerwa", f"{gap()} s, " + ("po każdym utworze" if breaks() else "tylko w kolejce"))]
+def panel_state():
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/now", timeout=5) as r:
-            q = json.loads(r.read())["queue"]
+            return json.loads(r.read())
+    except (OSError, ValueError):
+        return None
+
+
+DAYS = ("pn", "wt", "śr", "czw", "pt", "sob", "nd")
+
+
+def status_plan(state):
+    if not state:
+        return
+    def when(at):
+        return f"{clock_work.local(at):%Y-%m-%d %H:%M}" if at else ""
+    rows = [("Teraz można grać", "tak" if state["allowed"] else "nie, dopiero od " + when(state["opens"]))]
+    if clock_work.data["hours_on"]:
+        rows += [("Godziny grania", f"{', '.join(DAYS[d] for d in r['days'])}: {r['from']}-{r['to']}") for r in clock_work.data["hours"]]
+    rows += [("Stop", when(state["stop_at"])), ("Stop po utworze", "tak" if state["stop_after"] else "")]
+    rows += [("Start kolejki", f"{when(p['next']) or p['time']}, utworów: {p['count']}"
+              + (f", co tydzień: {', '.join(DAYS[d] for d in p['days'])}" if p["days"] else "")
+              + (f", nie ruszył ({p['missed']})" if p["missed"] else "")) for p in state["plans"]]
+    section("Plan", rows)
+
+
+def status_queue(state):
+    rows = [("Przerwa", f"{gap()} s, " + ("po każdym utworze" if breaks() else "tylko w kolejce"))]
+    try:
+        q = state["queue"]
         state = {"idle": "nie gra", "playing": "gra", "break": "przerwa"}[q["state"]]
         if q["state"] == "break":
             state += ", czeka na wznowienie" if q["hold"] else f", następny za {clock(q['left'] + 0.99)}"
         rows = [("Stan", state), ("Utworów", q["total"])] + rows
+        if q["starts_at"]:
+            rows.insert(1, ("Następny start", f"{clock_work.local(q['starts_at']):%H:%M:%S}"))
+        rows.append(("Sygnał", "3, 2 i 1 s przed startem" if signal_on() else "wyłączony"))
         rows += [(f"{n}.", i["title"] or "(bez tytułu)") for n, i in enumerate(q["items"][:5], 1)]
         if q["total"] > 5:
             rows.append(("...", f"i jeszcze {q['total'] - 5}"))
@@ -397,6 +426,7 @@ def status_sound():
     for control, label in (("Master", "Głośność główna"), ("Front", "Głośność z tyłu"), ("Headphone", "Głośność z przodu")):
         m = re.search(r"\[(\d+%)\].*\[(on|off)\]", amixer("sget", control))
         rows.append((label, m.group(1) + (" (wyciszone)" if m.group(2) == "off" else "") if m else ""))
+    rows.append(("Przenikanie", "włączone" if CROSSFADE + b"\x01" in user_settings() else "wyłączone"))
     rows.append(("Ustawiona jakość", {"lossless": "bezstratna", "very_high": "bardzo wysoka", "high": "wysoka",
                                       "auto": "automatyczna"}[quality()]))
     section("Dźwięk", rows)
@@ -442,7 +472,9 @@ def print_status(full=False):
         status_track(now, more)
         if now["state"] != "offline":
             status_playback(now, more)
-        status_queue()
+        state = panel_state()
+        status_queue(state)
+        status_plan(state)
         status_sound()
         status_system()
         sys.exit(1 if now["state"] == "offline" else 0)
@@ -492,7 +524,7 @@ class Queue:
     def __init__(self):
         self.lock, self.playing = threading.RLock(), threading.Lock()
         self.run, self.state, self.until, self.hold, self.go = 0, "idle", 0.0, False, False
-        self.last, self.again = None, False
+        self.last, self.again, self.stop_after = None, False, False
         try:
             self.items = json.loads(read_text(os.path.join(FLAGS, "queue.json")) or "[]")
         except ValueError:
@@ -508,7 +540,9 @@ class Queue:
     def view(self):
         with self.lock:
             left = max(0, self.until - time.monotonic()) if self.state == "break" else 0
-            return {"state": self.state, "left": left, "hold": self.hold,
+            start = time.time() + left if self.state == "break" and not self.hold else None
+            return {"state": self.state, "left": left, "hold": self.hold, "starts_at": start,
+                    "signal_at": start - 3 if start and signal_on() else None,
                     "total": len(self.items),
                     "items": [{"id": i["id"], "title": i["title"]} for i in self.items[:QUEUE_SHOWN]]}
 
@@ -551,10 +585,45 @@ class Queue:
             self.items = [i for i in self.items if ident and i["id"] != ident]
             self.save()
 
+    def move(self, ident, to):
+        with self.lock:
+            item = next((i for i in self.items if i["id"] == ident), None)
+            if item:
+                self.items.remove(item)
+                self.items.insert(min(len(self.items), max(0, to)), item)
+                self.save()
+
+    def shuffle(self):
+        with self.lock:
+            random.shuffle(self.items)
+            self.save()
+
+    def put_first(self, items):
+        with self.lock:
+            self.items[:0] = [dict(i, id=secrets.token_hex(4)) for i in items]
+            self.save()
+        self.name_items()
+
+    def take_all(self):
+        with self.lock:
+            items, self.items = self.items, []
+            self.save()
+            return items
+
+    def start_at(self, when):
+        """Odlicza do podanej chwili (czas zegarowy) i wtedy zaczyna grać."""
+        with self.lock:
+            if self.state != "idle" or not self.items:
+                return
+            self.run += 1
+            self.state, self.hold, self.go, self.last = "break", False, False, None
+            self.until = time.monotonic() + when - time.time()
+            threading.Thread(target=lambda run=self.run: self.wait(run) and self.work(run), daemon=True).start()
+
     def stop(self):
         with self.lock:
             self.run += 1
-            self.state, self.hold = "idle", False
+            self.state, self.hold, self.stop_after = "idle", False, False
 
     def start(self):
         """Następny utwór od razu: z bezczynności, w trakcie przerwy albo zamiast obecnego."""
@@ -603,7 +672,8 @@ class Queue:
             with self.lock:
                 if run != self.run:
                     return
-                if not ended or not self.items:  # ktoś wybrał coś innego albo to był ostatni utwór
+                if not ended or not self.items or self.stop_after:  # wybrano coś innego, ostatni utwór albo prośba o stop
+                    self.stop_after = False
                     self.state = "idle"
                     return
                 self.state, self.hold, self.go, self.until = "break", False, False, time.monotonic() + gap()
@@ -612,6 +682,13 @@ class Queue:
 
     def wait(self, run):
         """Czeka do końca przerwy. False, gdy w tym czasie puszczono coś innego."""
+        beeps = Beeps()
+        try:
+            return self.wait_loop(run, beeps)
+        finally:
+            beeps.stop()
+
+    def wait_loop(self, run, beeps):
         token, began, playing = watch_token(), time.monotonic(), 0
         while True:
             with self.lock:
@@ -621,6 +698,8 @@ class Queue:
                     return True
                 if self.hold:
                     self.until = time.monotonic() + gap()
+                left = self.until - time.monotonic()
+            beeps.follow(left if not self.hold else 99)
             # Po zatrzymaniu Spotify jeszcze chwilę zgłasza "gra", więc liczy się dopiero granie przez ok. sekundę.
             playing = playing + 1 if read_now()["state"] == "playing" else 0
             if playing and time.monotonic() - began < 2:
@@ -631,7 +710,7 @@ class Queue:
                     if run == self.run:
                         self.state = "idle"
                 return False
-            time.sleep(0.2)
+            time.sleep(min(0.2, max(0.02, self.until - time.monotonic())))
 
     def follow(self):
         """Przerwy także poza kolejką: gdy muzykę puszczono z telefonu albo playlistę przez Play."""
@@ -640,7 +719,7 @@ class Queue:
             time.sleep(pause)
             pause = 1
             try:
-                if self.state != "idle" or not gap() or not breaks():
+                if self.state != "idle" or not self.stop_after and (not gap() or not breaks()):
                     last = None
                     continue
                 now = read_now()
@@ -650,6 +729,11 @@ class Queue:
                 if last and here and now["url"] != last["url"]:
                     ended = left <= 13  # koniec, także przy przenikaniu do 12 s, a nie zmiana w środku utworu
                     last = last if ended else now
+                if ended and self.stop_after:
+                    self.stop_after = False
+                    finish(last or now)
+                    last = None
+                    continue
                 if ended and not single_running():
                     self.between(last or now)
                     last = None
@@ -685,6 +769,258 @@ class Queue:
             command("Play")
         else:
             restart()
+
+
+class Beeps:
+    """Trzy krótkie sygnały w głośnikach: 3, 2 i 1 sekundę przed startem."""
+    RATE, LENGTH = 22050, 4  # sekunda ciszy na obudzenie karty, potem sygnały w 1., 2. i 3. sekundzie
+    sound = b""
+
+    def __init__(self):
+        self.process = None
+
+    def follow(self, left):
+        """left: ile sekund do startu. Wołane co chwilę w czasie przerwy."""
+        if left > self.LENGTH:
+            self.stop()
+        elif self.process is None and left > 0.5 and signal_on():
+            if not Beeps.sound:
+                Beeps.sound = array.array("h", (
+                    int(9000 * math.sin(2 * math.pi * 880 * n / self.RATE)) if n >= self.RATE and n % self.RATE < self.RATE * 0.12 else 0
+                    for n in range(self.RATE * self.LENGTH))).tobytes()
+            try:
+                self.process = subprocess.Popen(
+                    ["/usr/bin/pacat", "--playback", "--format=s16le", "--channels=1", f"--rate={self.RATE}", "--latency-msec=60"],
+                    env={"HOME": "/home/spotify", "PULSE_SERVER": "unix:/run/spotify-sound/native"},
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                data = Beeps.sound[int((self.LENGTH - left) * self.RATE) * 2:]
+                threading.Thread(target=self.feed, args=(self.process, data), daemon=True).start()
+            except OSError:
+                pass
+
+    @staticmethod
+    def feed(process, data):
+        try:
+            process.communicate(data)
+        except (OSError, ValueError):
+            pass
+
+    def stop(self):
+        if self.process and self.process.poll() is None:
+            self.process.kill()
+        self.process = None
+
+
+def signal_on():
+    return os.path.exists(os.path.join(FLAGS, "signal"))
+
+
+class Clock:
+    """Godziny grania, zaplanowane starty kolejki, stop o godzinie i historia."""
+    LEAD = 10  # tyle sekund przed zaplanowanym startem zaczyna się odliczanie
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.data = {"tz": "", "hours_on": False, "hours": [], "plans": [], "stop": 0}
+        self.next, self.current, self.since, self.logged = {}, "", 0.0, False
+        self.data.update(self.read("schedule.json", {}))
+        self.history = self.read("history.json", [])
+
+    @staticmethod
+    def read(name, empty):
+        try:
+            value = json.loads(read_text(os.path.join(FLAGS, name)) or "null")
+        except ValueError:
+            value = None
+        return value if isinstance(value, type(empty)) else empty
+
+    def write(self, name, value):
+        path = os.path.join(FLAGS, name)
+        with open(path + ".part", "w", encoding="utf-8") as f:
+            json.dump(value, f, ensure_ascii=False)
+        os.replace(path + ".part", path)
+
+    def save(self):
+        self.write("schedule.json", self.data)
+
+    def set_zone(self, name):
+        """Strefa z przeglądarki, bo zegar kontenera zwykle chodzi w UTC."""
+        try:
+            ZoneInfo(str(name))
+            self.data["tz"] = str(name)
+        except (ValueError, KeyError, OSError):
+            pass
+
+    def local(self, at=None):
+        zone = ZoneInfo(self.data["tz"]) if self.data["tz"] else None
+        return datetime.datetime.fromtimestamp(time.time() if at is None else at, zone).astimezone(zone)
+
+    def moment(self, day, clock_time):
+        hours, minutes = map(int, clock_time.split(":"))
+        return datetime.datetime(day.year, day.month, day.day, hours, minutes, tzinfo=self.local().tzinfo).timestamp()
+
+    def upcoming(self, clock_time, days=(), after=None):
+        """Najbliższa chwila o tej godzinie w podanych dniach tygodnia (0 = poniedziałek; brak = dowolny)."""
+        after = time.time() if after is None else after
+        for n in range(9):
+            day = self.local(after).date() + datetime.timedelta(days=n)
+            if (not days or day.weekday() in days) and self.moment(day, clock_time) > after:
+                return self.moment(day, clock_time)
+        return None
+
+    def allowed(self, at=None):
+        with self.lock:
+            if not self.data["hours_on"]:
+                return True
+            now = self.local(at)
+            text, day = now.strftime("%H:%M"), now.weekday()
+            for rule in self.data["hours"]:
+                start, end, days = rule["from"], rule["to"], rule["days"]
+                if start < end:
+                    if day in days and start <= text < end:
+                        return True
+                elif day in days and text >= start or (day - 1) % 7 in days and text < end:  # przez północ
+                    return True
+            return False
+
+    def opens(self):
+        with self.lock:
+            return min((t for t in (self.upcoming(r["from"], r["days"]) for r in self.data["hours"]) if t), default=None)
+
+    def closed_text(self):
+        opens = self.opens()
+        return "Teraz są godziny bez muzyki" + (f", do {self.local(opens):%H:%M}." if opens else ".") + " Zmienisz je w Ustawieniach."
+
+    def view(self):
+        with self.lock:
+            allowed = self.allowed()
+            plans = [{"id": p["id"], "time": p["time"], "days": p["days"], "count": len(p["items"]), "missed": p.get("missed", ""),
+                      "next": None if p.get("missed") else self.next_run(p)} for p in self.data["plans"]]
+            return {"time": time.time(), "allowed": allowed, "opens": None if allowed else self.opens(),
+                    "stop_at": self.data["stop"] or None, "stop_after": queue.stop_after, "plans": plans}
+
+    def next_run(self, plan):
+        if plan["id"] not in self.next:
+            self.next[plan["id"]] = self.upcoming(plan["time"], plan["days"]) if plan["days"] else plan["at"]
+        return self.next[plan["id"]]
+
+    def set_hours(self, on, rules):
+        with self.lock:
+            self.data.update(hours_on=on, hours=rules)
+            self.save()
+
+    def set_stop(self, clock_time):
+        with self.lock:
+            self.data["stop"] = self.upcoming(clock_time) if clock_time else 0
+            self.save()
+
+    def add_plan(self, clock_time, days):
+        """Przenosi całą kolejkę do planu; zwraca liczbę utworów."""
+        with self.lock:
+            items = queue.take_all()
+            if items:
+                self.data["plans"].append({"id": secrets.token_hex(4), "time": clock_time, "days": days, "items": items,
+                                           "at": self.upcoming(clock_time)})
+                self.save()
+            return len(items)
+
+    def drop_plan(self, ident, back):
+        with self.lock:
+            plan = next((p for p in self.data["plans"] if p["id"] == ident), None)
+            if plan:
+                self.data["plans"].remove(plan)
+                self.save()
+                if back:
+                    queue.add([(i["uri"], i["title"]) for i in plan["items"]])
+
+    def run_plans(self, playing):
+        now = time.time()
+        for plan in list(self.data["plans"]):
+            if plan.get("missed"):
+                continue
+            at = self.next_run(plan)
+            if at is None or now < at - (0 if playing else self.LEAD):
+                continue
+            late, closed = now > at + 120, not self.allowed(at)
+            self.next.pop(plan["id"], None)
+            if plan["days"]:
+                self.next[plan["id"]] = self.upcoming(plan["time"], plan["days"], at + 1)
+            elif late or closed:
+                plan["missed"] = "były wtedy godziny bez muzyki" if closed else "kontener był wtedy wyłączony"
+            else:
+                self.data["plans"].remove(plan)
+            self.save()
+            if late or closed:
+                continue
+            queue.put_first(plan["items"])
+            if queue.state == "idle":  # grająca kolejka przejdzie do planu po bieżącym utworze
+                if playing or now >= at:
+                    queue.start()
+                else:
+                    queue.start_at(at)
+
+    def remember(self, now):
+        """Do historii trafia utwór, który grał przez ten serwer co najmniej 10 sekund."""
+        if now["state"] != "playing" or not now["sound"] or not now["url"]:
+            return
+        if now["url"] != self.current:
+            self.current, self.since, self.logged = now["url"], time.monotonic(), False
+        elif not self.logged and time.monotonic() - self.since >= 10:
+            self.logged = True
+            self.history = [{"at": time.time() - 10, "title": now["title"], "artist": now["artist"], "url": now["url"]}, *self.history][:200]
+            self.write("history.json", self.history)
+
+    def work(self):
+        while True:
+            time.sleep(0.5)
+            try:
+                now = now_playing()
+                playing = now["state"] == "playing" and now["sound"]
+                self.remember(now)
+                if now["state"] == "finished" and queue.state == "idle":
+                    queue.stop_after = False
+                with self.lock:
+                    self.run_plans(playing)
+                    stop = self.data["stop"] and time.time() >= self.data["stop"]
+                    if stop:
+                        self.data["stop"] = 0
+                        self.save()
+                if stop or not self.allowed():
+                    if queue.state != "idle":
+                        queue.stop()
+                    if playing:
+                        command("Pause")
+            except Exception as error:  # zegar musi iść dalej
+                print("zegar:", repr(error), file=sys.stderr, flush=True)
+
+
+CLOCK_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def good_time(value):
+    return isinstance(value, str) and bool(CLOCK_TIME.fullmatch(value))
+
+
+def good_days(value):
+    return isinstance(value, list) and all(type(d) is int and 0 <= d <= 6 for d in value)
+
+
+def good_rules(value):
+    return isinstance(value, list) and len(value) <= 20 and all(
+        isinstance(r, dict) and good_days(r.get("days")) and r["days"] and good_time(r.get("from")) and good_time(r.get("to")) for r in value)
+
+
+def full_state():
+    now = now_playing()
+    ends = time.time() + now["length"] - now["position"] if now["state"] == "playing" and now["length"] else None
+    return dict(now, track_ends_at=ends, queue=queue.view(), **clock_work.view())
+
+
+def seek(to):
+    now = read_now()
+    uri = parse_link(now["url"])
+    if uri and now["length"]:
+        command("SetPosition", "objpath:/com/spotify/%s/%s" % tuple(uri.split(":")[1:]), "int64:%d" % (min(now["length"] - 1, max(0, to)) * 1e6))
 
 
 def breaks():
@@ -818,6 +1154,31 @@ def apply_quality():
         os.replace(path + ".part", path)
 
 
+CROSSFADE = b"\x10\x0a\x1a\x02\x10"  # pozycja 10 w pliku ustawień Spotify; po niej 0 albo 1
+
+
+def user_settings():
+    try:
+        with open("/home/spotify/.cache/spotify/user_settings", "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
+def no_crossfade():
+    return not os.path.exists(os.path.join(FLAGS, "crossfade"))
+
+
+def apply_crossfade():
+    """Przed startem Spotify wyłącza przenikanie utworów, chyba że w panelu na nie pozwolono."""
+    data = user_settings()
+    if no_crossfade() and CROSSFADE + b"\x01" in data:
+        path = "/home/spotify/.cache/spotify/user_settings"
+        with open(path + ".part", "wb") as f:
+            f.write(data.replace(CROSSFADE + b"\x01", CROSSFADE + b"\x00"))
+        os.replace(path + ".part", path)
+
+
 def player_name():
     """Nazwa z Ustawień albo pusta: wtedy obowiązuje nazwa kontenera."""
     return clean_name(read_text(os.path.join(FLAGS, "name"))) or ""
@@ -843,6 +1204,8 @@ def settings():
             "waiting": os.path.exists(os.path.join(FLAGS, "update-now")),
             "commit": read_text(os.path.join(STATE, "commit")).strip()[:7],
             "status": status, "quality": quality(), "gap": gap(), "breaks": breaks(),
+            "signal": signal_on(), "no_crossfade": no_crossfade(),
+            "hours": {"on": clock_work.data["hours_on"], "rules": clock_work.data["hours"]},
             "name": player_name() or socket.gethostname(), **outputs()}
 
 
@@ -878,7 +1241,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self.reply(200, "text/html; charset=utf-8", read_text(PAGE).encode())
         elif path == "/api/now":
-            self.json(200, dict(now_playing(), queue=queue.view()))
+            self.json(200, full_state())
+        elif path == "/api/history":
+            if self.logged_in():
+                self.json(200, {"items": clock_work.history})
+            else:
+                self.json(401, {})
         elif path == "/api/settings":
             if self.logged_in():
                 self.json(200, settings())
@@ -914,6 +1282,60 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/settings" and isinstance(data.get("auto"), bool):
             set_flag("auto-update", data["auto"])
             return self.json(200, settings())
+        if self.path == "/api/settings" and isinstance(data.get("signal"), bool):
+            set_flag("signal", data["signal"])
+            return self.json(200, settings())
+        if self.path == "/api/settings" and isinstance(data.get("no_crossfade"), bool):
+            set_flag("crossfade", not data["no_crossfade"])
+            if data["no_crossfade"] and CROSSFADE + b"\x01" in user_settings():
+                restart_spotify()
+            return self.json(200, settings())
+        if self.path == "/api/settings" and isinstance(data.get("hours"), dict):
+            on, rules = data["hours"].get("on") is True, data["hours"].get("rules")
+            if not on and not good_rules(rules):  # wyłączyć można zawsze, także z niedokończonym wierszem
+                rules = clock_work.data["hours"]
+            if not good_rules(rules):
+                return self.json(400, {"error": "W każdym wierszu godzin zaznacz dni i podaj obie godziny."})
+            if on and not rules:
+                return self.json(400, {"error": "Dodaj godziny, w których muzyka może grać."})
+            clock_work.set_zone(data.get("tz"))
+            clock_work.set_hours(on, rules)
+            return self.json(200, settings())
+        if self.path == "/api/history" and data.get("action") == "clear":
+            clock_work.history = []
+            clock_work.write("history.json", [])
+            return self.json(200, {})
+        if self.path == "/api/stop":
+            clock_work.set_zone(data.get("tz"))
+            if data.get("after") is True:
+                if read_now()["state"] != "playing":
+                    return self.json(400, {"error": "Teraz nic nie gra."})
+                queue.stop_after = True
+            elif data.get("cancel") is True:
+                queue.stop_after = False
+                clock_work.set_stop("")
+            elif good_time(data.get("time")):
+                clock_work.set_stop(data["time"])
+            else:
+                return self.json(400, {"error": "Podaj godzinę."})
+            return self.json(200, {})
+        if self.path == "/api/plan":
+            if data.get("action") == "add":
+                if not good_time(data.get("time")) or not good_days(data.get("days")):
+                    return self.json(400, {"error": "Podaj godzinę startu."})
+                clock_work.set_zone(data.get("tz"))
+                if not clock_work.add_plan(data["time"], sorted(set(data["days"]))):
+                    return self.json(400, {"error": "Kolejka jest pusta. Najpierw dodaj do niej utwory."})
+            elif data.get("action") in ("remove", "back"):
+                clock_work.drop_plan(str(data.get("id", "")), data["action"] == "back")
+            else:
+                return self.json(400, {"error": "Nieznane polecenie"})
+            return self.json(200, {})
+        if self.path == "/api/seek" and type(data.get("to")) in (int, float) and math.isfinite(data["to"]):
+            seek(data["to"])
+            return self.json(200, {})
+        if (self.path in ("/api/play", "/api/resume") or self.path == "/api/queue" and data.get("action") == "start") and not clock_work.allowed():
+            return self.json(400, {"error": clock_work.closed_text()})
         if self.path == "/api/settings" and isinstance(data.get("breaks"), bool):
             set_flag("queue-only", not data["breaks"])
             return self.json(200, settings())
@@ -992,6 +1414,10 @@ class Handler(BaseHTTPRequestHandler):
                 queue.remove(str(data.get("id", "")))
             elif action == "clear":
                 queue.remove("")
+            elif action == "move" and type(data.get("to")) is int:
+                queue.move(str(data.get("id", "")), data["to"])
+            elif action == "shuffle":
+                queue.shuffle()
             else:
                 return self.json(400, {"error": "Nieznane polecenie"})
             return self.json(200, {})
@@ -1040,7 +1466,16 @@ if __name__ == "__main__":
             single()
     elif sys.argv[1:] == ["--status"]:
         print_status()
+    elif sys.argv[1:] == ["--status-json"]:
+        state = panel_state() or dict(read_state(), time=time.time(), queue=None)
+        print(json.dumps(state, ensure_ascii=False, indent=2))
+        sys.exit(1 if state["state"] == "offline" else 0)
+    elif sys.argv[1:] == ["--allowed"]:
+        clock_work = Clock()
+        if not clock_work.allowed():
+            sys.exit("Błąd: " + clock_work.closed_text())
     elif sys.argv[1:] == ["--status-full"]:
+        clock_work = Clock()
         print_status(full=True)
     elif sys.argv[1:] == ["--restart"]:  # po zakończonym utworze wypisuje jego URI: trzeba go puścić od nowa ze strażnikiem
         state = read_state()
@@ -1061,10 +1496,12 @@ if __name__ == "__main__":
         os.execv("/usr/bin/setpriv", ["setpriv", "--ambient-caps=-all", "--inh-caps=-all", "/usr/bin/spotify", "--uri=" + sys.argv[2]])
     elif sys.argv[1:] == ["--apply-quality"]:  # przed startem Spotify, bo działająca aplikacja nadpisuje swój plik
         apply_quality()
+        apply_crossfade()
     elif sys.argv[1:] == ["--apply-output"]:  # po starcie dźwięku, bo alsactl przywraca domyślne przełączniki
         if read_text(os.path.join(FLAGS, "output")) in OUTPUTS:
             apply_output(read_text(os.path.join(FLAGS, "output")))
     else:
-        queue = Queue()
+        queue, clock_work = Queue(), Clock()
+        threading.Thread(target=clock_work.work, daemon=True).start()
         threading.Thread(target=queue.follow, daemon=True).start()
         ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

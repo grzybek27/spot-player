@@ -41,6 +41,10 @@ Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz
 
 Obok jest **kolejka** utworów z przerwą między nimi, np. na przygotowanie się do kolejnego układu tanecznego. Taka sama przerwa jest też po utworach puszczonych na ten odtwarzacz z telefonu (można to wyłączyć w Ustawieniach). W przerwie widać odliczanie; można je zatrzymać albo zacząć od razu. Długość przerwy (domyślnie 5 s, do 10 minut) zmienisz w Ustawieniach. Do kolejki wkleisz kilka linków naraz: do utworów, playlist i albumów dowolnej długości. Listę dłuższej lub prywatnej playlisty panel kopiuje z aplikacji Spotify w kontenerze, co trwa kilkanaście sekund.
 
+Utwory w kolejce przestawisz i potasujesz, a pasek postępu przewija utwór. Pod kolejką są: **Zaplanuj start kolejki** (raz albo co tydzień; kolejka przechodzi do planu i rusza sama), **Zatrzymaj muzykę** (o godzinie albo po bieżącym utworze) i **Ostatnio grane**. W Ustawieniach ustalisz też godziny, w których muzyka może grać, i włączysz sygnał: trzy krótkie dźwięki 3, 2 i 1 s przed startem utworu.
+
+Przenikanie utworów (Crossfade) w Spotify jest domyślnie wyłączane przy każdym uruchomieniu. Tryb „Mix” playlisty jest zapisany w samej playliście i trzeba go wyłączyć w niej; kolejka go omija, bo puszcza każdy utwór osobno.
+
 W Ustawieniach nadasz odtwarzaczowi nazwę, pod którą widać go na liście urządzeń Spotify. W Ustawieniach przełączysz też wyjście dźwięku: głośniki z tyłu serwera, słuchawki z przodu albo oba naraz. Panel pokazuje, które gniazdo jest zajęte. HDMI wybiera się przy instalacji.
 
 Tam też wybierzesz jakość, także bezstratną (wymaga Premium). Dźwięk idzie na kartę w 44,1 kHz i 32 bitach, więc nie traci jakości po drodze.
@@ -82,7 +86,23 @@ player resume    # wznawia od miejsca zatrzymania
 player next
 player prev
 player status    # utwór, czas, kolejka, dźwięk, usługi i wersje
+player status --json   # to samo dla programów
 ```
+
+### Synchronizacja z ekranami i innymi urządzeniami
+
+`player status --json` i `http://<adres kontenera>:8080/api/now` (bez logowania) podają te same dane. Czasy to sekundy od 1970 r. (UTC), z ułamkami:
+
+| Pole | Znaczenie |
+|---|---|
+| `time` | zegar kontenera w chwili odpowiedzi; odejmij go od pozostałych czasów, a różnica zegarów urządzeń nie będzie miała znaczenia |
+| `queue.state` | `playing`, `break` (przerwa, trwa odliczanie) albo `idle` |
+| `queue.starts_at` | kiedy ruszy następny utwór; `null` poza przerwą i przy zatrzymanym odliczaniu |
+| `queue.signal_at` | kiedy zabrzmi pierwszy sygnał; `null`, gdy sygnał jest wyłączony |
+| `track_ends_at` | kiedy skończy się bieżący utwór |
+| `stop_at`, `plans[].next` | zaplanowane zatrzymanie i starty |
+
+Odpytuj nie częściej niż raz na sekundę. Muzyka rusza zwykle do pół sekundy po `starts_at`.
 
 Link skopiujesz w Spotify przez „Udostępnij”. Polecenie steruje tym urządzeniem, które jest teraz aktywne na koncie. Jeśli muzyka włącza się na telefonie, wybierz w nim raz ten kontener na liście urządzeń.
 

@@ -16,9 +16,8 @@ main,aside{min-width:0;background:var(--card);border:1px solid var(--line);borde
 h1{margin:16px 0 2px;font-size:22px;line-height:1.25;overflow-wrap:anywhere}
 p{margin:0;overflow-wrap:anywhere}
 #album{color:var(--mut);font-size:14px}
-#bar{height:6px;margin:16px 0 6px;border-radius:3px;background:var(--line);overflow:hidden}
-#fill{height:100%;width:0;background:var(--acc)}
-#time{display:flex;justify-content:space-between;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
+#seek{display:block;width:100%;height:20px;margin:12px 0 2px;padding:0;border:0;background:none;accent-color:var(--acc);cursor:pointer}#seek:disabled{cursor:default}
+#time{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
 footer{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;font-size:13px;color:var(--mut)}
 a{color:var(--acc)}
 [hidden]{display:none!important}
@@ -33,8 +32,13 @@ textarea{width:100%;font:inherit;color:inherit;border:1px solid var(--line);bord
 #brk{margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--line)}
 #qlist{margin:0 0 14px;padding:0;list-style:none;max-height:320px;overflow:auto;counter-reset:q}
 #qlist li{display:flex;gap:10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line);counter-increment:q}
-#qlist .more{color:var(--mut)}#qlist li:not(.more)::before{content:counter(q);color:var(--mut);font-size:13px;min-width:1.4em;text-align:right}
-#qlist span{flex:1;min-width:0;overflow-wrap:anywhere}#qempty{margin:0 0 14px}#qadd{margin-top:16px}
+@media(max-width:480px){#qlist li{flex-wrap:wrap}#qlist li:not(.more) span{flex-basis:75%}.ics{margin-left:auto}}#qlist .more{color:var(--mut)}#qlist li:not(.more)::before{content:counter(q);color:var(--mut);font-size:13px;min-width:1.4em;text-align:right}
+#qlist span{flex:1;min-width:0;overflow-wrap:anywhere}
+.ic{padding:2px 7px;font-size:14px;line-height:1.4;background:none}.ics{display:flex;gap:4px;flex:none}
+details{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}summary{cursor:pointer;font-weight:600}details>*+*{margin-top:12px}
+.plain{margin:12px 0 0;padding:0;list-style:none}.plain li{padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}#hist{max-height:320px;overflow:auto}
+.days{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 100%}.days label{display:flex;gap:4px;align-items:center;font-size:14px;cursor:pointer}.days input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--acc)}
+.rule{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}input[type=time]{flex:0 1 auto}#qempty{margin:0 0 14px}#qadd{margin-top:16px}
 #settings{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 h2{margin:0 0 12px;font-size:18px}
 form,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -53,11 +57,12 @@ code{overflow-wrap:anywhere;font-size:12px}
 <div id="track" hidden>
 <img id="cover" alt="">
 <h1 id="title"></h1><p id="artist"></p><p id="album"></p>
-<div id="bar"><div id="fill"></div></div>
-<div id="time"><span id="pos"></span><span id="len"></span></div>
+<input type="range" id="seek" min="0" max="1" step="1" value="0" aria-label="Miejsce w utworze">
+<div id="time"><span id="pos"></span><span class="row" id="skip"><button class="text" id="back" type="button" aria-label="10 sekund w tył">−10 s</button><button class="text" id="fwd" type="button" aria-label="10 sekund w przód">+10 s</button></span><span id="len"></span></div>
 </div>
 <form id="play"><input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Link ze Spotify" placeholder="Wklej link ze Spotify"><button class="main">Play</button><button type="button" id="toggle" hidden>Pauza</button></form>
 <p class="note err" id="perr" role="alert" hidden></p>
+<p class="note" id="closed" hidden></p><p class="note" id="stopn" hidden><span id="stopt"></span> <button class="text" id="stopx" type="button">Anuluj</button></p>
 <footer><span id="sound"></span><a id="link" target="_blank" rel="noopener noreferrer" hidden>Otwórz w Spotify</a><button class="text" id="gear" type="button" aria-expanded="false" aria-controls="settings">Ustawienia</button></footer>
 <section id="settings" hidden><h2>Ustawienia</h2>
 <p id="nopass" hidden>Panel nie ma jeszcze konta. W konsoli kontenera wpisz: <code>player password</code></p>
@@ -71,6 +76,10 @@ code{overflow-wrap:anywhere;font-size:12px}
 <form id="gapf"><input id="gap" type="number" min="0" max="600" step="1" inputmode="numeric" required><button>Zapisz</button></form>
 <p class="hint" id="gaph">Od 0 do 600. Zmiana działa od następnej przerwy.</p>
 <label class="sw"><input type="checkbox" id="breaks"><span>Przerwa po każdym utworze<small>Także gdy puszczasz muzykę z telefonu albo playlistę przez Play. Po wyłączeniu przerwy robi tylko kolejka.</small></span></label>
+<label class="sw"><input type="checkbox" id="signal"><span>Sygnał przed startem<small>Trzy krótkie dźwięki w głośnikach: 3, 2 i 1 sekundę przed końcem przerwy.</small></span></label>
+<label class="sw"><input type="checkbox" id="nocross"><span>Bez przenikania utworów<small>Wyłącza przenikanie (Crossfade) w Spotify przy każdym jego uruchomieniu. Trybu „Mix” ustawionego w samej playliście to nie zmienia: wyłącz go w tej playliście albo wklej jej link do kolejki.</small></span></label>
+<label class="sw"><input type="checkbox" id="hon"><span>Graj tylko w ustalonych godzinach<small>Poza nimi muzyka na tym odtwarzaczu się zatrzymuje, także puszczona z telefonu.</small></span></label>
+<form id="hoursf" hidden><div id="rules" style="flex:1 1 100%"></div><button type="button" id="radd">Dodaj godziny</button><button class="main">Zapisz godziny</button><p class="hint" id="hoursh" style="flex:1 1 100%" role="status"></p></form>
 <label class="pick" for="quality">Jakość</label>
 <select id="quality"><option value="lossless">Bezstratna (najlepsza)</option><option value="very_high">Bardzo wysoka</option><option value="high">Wysoka</option><option value="auto">Automatyczna</option></select>
 <p class="hint">Zmiana uruchamia Spotify od nowa, więc muzyka przestaje grać na ok. 20 sekund. Bezstratna wymaga Premium; utwór bez takiej wersji gra w najlepszej dostępnej.</p>
@@ -81,26 +90,50 @@ code{overflow-wrap:anywhere;font-size:12px}
 </main><aside aria-labelledby="qh"><h2 id="qh">Kolejka <span id="qn"></span></h2>
 <div id="brk" hidden><p id="cnt" role="timer"></p><div class="row"><button class="main" id="qgo" type="button">Zacznij teraz</button><button id="qhold" type="button">Zatrzymaj odliczanie</button></div></div>
 <ol id="qlist"></ol><p class="note" id="qempty">Kolejka jest pusta.</p>
-<div class="row"><button class="main" id="qstart" type="button">Graj kolejkę</button><button class="text" id="qclear" type="button">Wyczyść</button></div>
+<div class="row"><button class="main" id="qstart" type="button">Graj kolejkę</button><button class="text" id="qmix" type="button">Potasuj</button><button class="text" id="qclear" type="button">Wyczyść</button></div>
 <form id="qadd"><textarea id="links" rows="3" spellcheck="false" aria-label="Linki do utworów, playlist lub albumów" placeholder="Wklej linki do utworów, playlisty lub albumu" required></textarea><button id="qsend">Dodaj do kolejki</button></form><p class="note" id="qnote" role="status"></p>
+<details><summary>Zaplanuj start kolejki</summary><ul class="plain" id="plans"></ul>
+<form id="planf"><div class="days" id="pdays"></div><input id="ptime" type="time" aria-label="Godzina startu" required><button>Zaplanuj</button></form>
+<p class="note">Obecna kolejka przejdzie do planu i ruszy sama o tej godzinie. Bez zaznaczonych dni: jeden raz.</p></details>
+<details><summary>Zatrzymaj muzykę</summary><form id="stopf"><input id="stime" type="time" aria-label="Godzina zatrzymania" required><button>O tej godzinie</button><button type="button" id="safter">Po tym utworze</button></form></details>
+<details id="histb"><summary>Ostatnio grane</summary><ul class="plain" id="hist"></ul><p class="note" id="histn"></p><button class="text" id="histx" type="button" hidden>Wyczyść historię</button></details>
 </aside></div><script>
 const $=i=>document.getElementById(i);let d=null,at=0;
 const t=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 function tick(){if(d)brk();if(!d||!d.title)return;let p=d.position+(d.state==='playing'?(performance.now()-at)/1000:0);
- if(d.length)p=Math.min(p,d.length);$('pos').textContent=t(p);$('len').textContent=d.length?t(d.length):'';
- $('fill').style.width=(d.length?p/d.length*100:0)+'%'}
+ if(d.length)p=Math.min(p,d.length);$('len').textContent=d.length?t(d.length):'';if(drag)return;
+ $('pos').textContent=t(p);const k=$('seek');k.max=Math.max(1,Math.floor(d.length));k.value=p;k.setAttribute('aria-valuetext',t(p)+' z '+t(d.length))}
+let drag=false;
+const here=()=>d.position+(d.state==='playing'?(performance.now()-at)/1000:0);
+function jump(s){d.position=Math.max(0,Math.min(d.length-1,s));at=performance.now();tick();control('seek',{to:Math.round(d.position)})}
 const songs=n=>n===1?'1 utwór':n+(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?' utwory':' utworów');
 function brk(){const q=d.queue,on=q.state==='break';$('brk').hidden=!on;if(!on)return;
  const s=Math.max(0,q.left-(performance.now()-at)/1000);
  $('cnt').textContent=q.hold?'Przerwa: czekam na Was':'Następny za '+t(Math.ceil(s));$('qhold').textContent=q.hold?'Odliczaj od nowa':'Zatrzymaj odliczanie'}
 let qkey='';
 function drawq(){const q=d.queue,n=q.total,k=JSON.stringify([n,q.items]);$('qn').textContent=n?'('+songs(n)+')':'';$('qempty').hidden=n>0;
- $('qstart').hidden=!n||q.state==='break';$('qstart').textContent=q.state==='playing'?'Następny teraz':'Graj kolejkę';$('qclear').hidden=!n;
- if(k===qkey)return;qkey=k;$('qlist').replaceChildren(...q.items.map(i=>{const l=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');
-  s.textContent=i.title||'Wczytuję tytuł...';b.type='button';b.className='text';b.textContent='Usuń';b.setAttribute('aria-label','Usuń z kolejki: '+i.title);
-  b.onclick=()=>control('queue',{action:'remove',id:i.id});l.append(s,b);return l}));
+ $('qstart').hidden=!n||q.state==='break';$('qstart').textContent=q.state==='playing'?'Następny teraz':'Graj kolejkę';$('qclear').hidden=!n;$('qmix').hidden=n<2;
+ if(k===qkey)return;qkey=k;const f=document.activeElement&&document.activeElement.dataset.f;$('qlist').replaceChildren(...q.items.map((i,x)=>{const l=document.createElement('li'),s=document.createElement('span'),b=document.createElement('div');b.className='ics';
+  s.textContent=i.title||'Wczytuję tytuł...';for(const[c,n2,a,off]of[['⤒','Na początek',0,x<2],['↑','Wyżej',x-1,x<1],['↓','Niżej',x+1,x>n-2],['✕','Usuń z kolejki',null,false]]){
+   const e=document.createElement('button');e.type='button';e.className='ic';e.textContent=c;e.title=n2;e.setAttribute('aria-label',n2+': '+i.title);e.disabled=off;e.dataset.f=i.id+c;
+   e.onclick=()=>control('queue',a===null?{action:'remove',id:i.id}:{action:'move',id:i.id,to:a});b.append(e)}
+  l.append(s,b);return l}));
+ if(f){const e=document.querySelector('[data-f="'+f+'"]');if(e)(e.disabled?e.parentNode.querySelector('button:enabled'):e).focus()}
  if(n>q.items.length){const l=document.createElement('li');l.className='more';l.textContent='i jeszcze '+songs(n-q.items.length);$('qlist').append(l)}}
-function show(){drawq();const on=d.state==='playing';
+const D=['pn','wt','śr','czw','pt','sob','nd'],tz=Intl.DateTimeFormat().resolvedOptions().timeZone;
+const day=s=>new Date(s*1000).toLocaleString('pl',{weekday:'short',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}),hm=s=>new Date(s*1000).toLocaleTimeString('pl',{hour:'2-digit',minute:'2-digit'});
+function days(box,on){box.replaceChildren(...D.map((n,i)=>{const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=i;c.checked=on.includes(i);l.append(c,n);return l}))}
+const picked=box=>[...box.querySelectorAll('input[type=checkbox]:checked')].map(c=>+c.value);
+function link(text,f){const b=document.createElement('button');b.type='button';b.className='text';b.textContent=text;b.onclick=f;return b}
+let pkey='';
+function plan(){$('closed').hidden=d.allowed;if(!d.allowed)$('closed').textContent='Teraz są godziny bez muzyki'+(d.opens?', do '+day(d.opens):'')+'.';
+ const s=d.stop_after||d.stop_at;$('stopn').hidden=!s;if(s)$('stopt').textContent=d.stop_after?'Muzyka zatrzyma się po tym utworze.':'Muzyka zatrzyma się o '+hm(d.stop_at)+'.';
+ const k=JSON.stringify(d.plans);if(k===pkey)return;pkey=k;$('plans').replaceChildren(...d.plans.map(p=>{const l=document.createElement('li'),r=document.createElement('div');r.className='row';
+  l.append(p.missed?p.time+', '+songs(p.count)+': nie ruszyło, bo '+p.missed+'.':day(p.next)+', '+songs(p.count)+(p.days.length?', co tydzień: '+p.days.map(x=>D[x]).join(', '):''));
+  r.append(link('Wróć do kolejki',()=>control('plan',{action:'back',id:p.id})),link('Usuń',()=>control('plan',{action:'remove',id:p.id})));l.append(r);return l}));
+ const f=d.plans.length?d.plans[0]:null;if(f)$('plans').closest('details').open=true}
+function show(){drawq();plan();const on=d.state==='playing';
+ const mv=d.length>0&&(on||d.state==='paused')&&d.queue.state!=='break';$('seek').disabled=!mv;$('skip').style.visibility=mv?'':'hidden';
  $('state').textContent=d.queue.state==='break'?'Przerwa':{playing:'Teraz gra',paused:'Pauza',finished:'Zakończono',stopped:'Nic nie gra',offline:'Spotify nie działa'}[d.state];
  $('state').className=on?'on':'';$('toggle').hidden=!d.title||d.queue.state==='break';$('toggle').textContent=on?'Pauza':d.state==='finished'?'Od początku':'Wznów';$('track').hidden=!d.title;
  $('title').textContent=d.title;$('artist').textContent=d.artist;$('album').textContent=d.album;
@@ -123,19 +156,42 @@ function outs(j){const l=j.outputs||[];$('outs').hidden=!l.length;
 async function api(p,b){const r=await fetch('api/'+p,b===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
  const j=await r.json().catch(()=>({}));if(!r.ok&&r.status!==401)throw Error(j.error||'Błąd '+r.status);return[r.status,j]}
 function opts(s,j){const ok=s===200;$('opts').hidden=!ok;$('login').hidden=ok||j.password_set===false;$('nopass').hidden=ok||j.password_set!==false;clearTimeout(timer);
- if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';outs(j);if(document.activeElement!==$('gap'))$('gap').value=j.gap;if(document.activeElement!==$('name'))$('name').value=j.name;if(document.activeElement!==$('quality'))$('quality').value=j.quality;$('auto').checked=j.auto;$('breaks').checked=j.breaks;$('now').disabled=run;
+ if(!ok)return;const u=j.status||{},run=j.waiting||u.state==='running';outs(j);if(document.activeElement!==$('gap'))$('gap').value=j.gap;if(document.activeElement!==$('name'))$('name').value=j.name;if(document.activeElement!==$('quality'))$('quality').value=j.quality;$('auto').checked=j.auto;$('breaks').checked=j.breaks;$('signal').checked=j.signal;$('nocross').checked=j.no_crossfade;hours(j.hours);$('now').disabled=run;
  $('ver').textContent=j.commit?'Zainstalowana wersja: '+j.commit:'';
  $('upd').className='note'+(u.state==='error'&&!run?' err':'');
  $('upd').textContent=run?'Trwa aktualizacja. Muzyka może na chwilę przerwać.':u.message?'Ostatnio ('+new Date(u.at).toLocaleString('pl')+'): '+u.message:'';
  timer=setTimeout(refresh,run?3000:5000)}
 async function act(f){$('err').textContent='';try{const r=await f();if(r)opts(...r)}catch(e){$('err').textContent=e instanceof TypeError?'Brak połączenia z kontenerem':e.message;return false}}
 async function refresh(){if(await act(()=>api('settings'))===false)timer=setTimeout(refresh,3000)}
+let hkey='';
+function rule(r){const b=document.createElement('div'),g=document.createElement('div'),w=document.createElement('div');b.className='rule';g.className='days';w.className='row';days(g,r.days);
+ const i=(n,v)=>{const e=document.createElement('input');e.type='time';e.value=v;e.required=true;e.setAttribute('aria-label',n);return e};
+ w.style.marginTop='8px';w.append(i('Od',r.from),'do',i('Do',r.to),link('Usuń',()=>b.remove()));b.append(g,w);$('rules').append(b)}
+function hours(h){const k=JSON.stringify(h);if(k===hkey)return;hkey=k;$('hon').checked=h.on;$('hoursf').hidden=!h.on;$('rules').replaceChildren();h.rules.forEach(rule)}
+const rules=()=>[...$('rules').children].map(b=>{const[f,t2]=b.querySelectorAll('input[type=time]');return{days:picked(b),from:f.value,to:t2.value}});
+const send=on=>act(()=>api('settings',{hours:{on,rules:rules()},tz}));
+async function past(){try{const[s,j]=await api('history');$('histx').hidden=s!==200||!j.items.length;$('histn').textContent=s===401?'Zaloguj się w Ustawieniach, żeby zobaczyć historię.':j.items.length?'':'Tu pojawią się utwory, które grały co najmniej 10 sekund.';
+  $('hist').replaceChildren(...(s===200?j.items:[]).map(i=>{const l=document.createElement('li'),r=document.createElement('div'),m=document.createElement('small');r.className='row';m.textContent=day(i.at);
+   l.append(i.title+(i.artist?' – '+i.artist:''),r);r.append(m,link('Dodaj do kolejki',()=>control('queue',{action:'add',links:i.url})));return l}))}catch(e){$('histn').textContent=e.message}}
 let want=null;
 function perr(s){$('perr').textContent=s;$('perr').hidden=!s}
 async function control(p,b){perr('');if(p==='queue')$('qnote').textContent='';try{const[s,j]=await api(p,b);
   if(s===401){want=[p,b];if($('settings').hidden)$('gear').click();perr('Zaloguj się, a polecenie wykona się samo.');return}
-  want=null;if(p==='play')$('url').value='';if(b.action==='add'){$('links').value='';$('qnote').textContent=j.note||''}setTimeout(load,p==='play'?1500:400)}
+  want=null;if(p==='play')$('url').value='';if(p==='queue'&&b.action==='add'){$('links').value='';$('qnote').textContent=j.note||''}setTimeout(load,p==='play'?1500:400)}
  catch(e){perr(e instanceof TypeError?'Brak połączenia z kontenerem':e.message)}}
+days($('pdays'),[]);
+$('seek').oninput=()=>{drag=true;$('pos').textContent=t(+$('seek').value)};$('seek').onchange=()=>{drag=false;jump(+$('seek').value)};
+$('back').onclick=()=>jump(here()-10);$('fwd').onclick=()=>jump(here()+10);
+$('qmix').onclick=()=>control('queue',{action:'shuffle'});
+$('planf').onsubmit=e=>{e.preventDefault();control('plan',{action:'add',time:$('ptime').value,days:picked($('pdays')),tz})};
+$('stopf').onsubmit=e=>{e.preventDefault();control('stop',{time:$('stime').value,tz})};
+$('safter').onclick=()=>control('stop',{after:true});$('stopx').onclick=()=>control('stop',{cancel:true});
+$('histb').ontoggle=()=>{if($('histb').open)past()};$('histx').onclick=()=>control('history',{action:'clear'}).then(past);
+$('signal').onchange=e=>act(()=>api('settings',{signal:e.target.checked})).then(r=>{if(r===false)refresh()});
+$('nocross').onchange=e=>act(()=>api('settings',{no_crossfade:e.target.checked})).then(r=>{if(r===false)refresh()});
+$('hon').onchange=()=>{$('hoursf').hidden=!$('hon').checked;$('hoursh').textContent='';if($('hon').checked){if(!$('rules').children.length)rule({days:[0,1,2,3,4,5,6],from:'08:00',to:'22:00'});$('hoursh').textContent='Zadziała po zapisaniu.'}else send(false)};
+$('radd').onclick=()=>rule({days:[],from:'',to:''});
+$('hoursf').onsubmit=e=>{e.preventDefault();send(true).then(r=>{if(r!==false)$('hoursh').textContent='Zapisano.'})};
 $('play').onsubmit=e=>{e.preventDefault();control('play',{link:$('url').value})};
 $('qadd').onsubmit=async e=>{e.preventDefault();const b=$('qsend');b.disabled=true;b.textContent='Dodaję...';await control('queue',{action:'add',links:$('links').value});b.disabled=false;b.textContent='Dodaj do kolejki'};
 $('qstart').onclick=$('qgo').onclick=()=>control('queue',{action:'start'});
