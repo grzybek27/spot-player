@@ -41,7 +41,7 @@ Okienka zapytają o ustawienia, magazyn i wyjście dźwięku. Bez okienek dopisz
 
 Obok jest **kolejka** utworów z przerwą między nimi, np. na przygotowanie się do kolejnego układu tanecznego. Taka sama przerwa jest też po utworach puszczonych na ten odtwarzacz z telefonu (można to wyłączyć w Ustawieniach). W przerwie widać odliczanie; można je zatrzymać albo zacząć od razu. Długość przerwy (domyślnie 5 s, do 10 minut) zmienisz w Ustawieniach. Do kolejki wkleisz kilka linków naraz: do utworów, playlist i albumów dowolnej długości. Listę dłuższej lub prywatnej playlisty panel kopiuje z aplikacji Spotify w kontenerze, co trwa kilkanaście sekund.
 
-Utwory w kolejce przestawisz i potasujesz, a pasek postępu przewija utwór. Pod kolejką są: **Zaplanuj start kolejki** (raz albo co tydzień; kolejka przechodzi do planu i rusza sama), **Zatrzymaj muzykę** (o godzinie albo po bieżącym utworze) i **Ostatnio grane**. W Ustawieniach ustalisz też godziny, w których muzyka może grać, i włączysz sygnał: trzy krótkie dźwięki 3, 2 i 1 s przed startem utworu.
+Nad kolejką widać, ile potrwa cała próba razem z przerwami i o której się skończy. Utwory w kolejce przestawisz i potasujesz, a pasek postępu przewija utwór. Pod kolejką są: **Zaplanuj start kolejki** (raz albo co tydzień; kolejka przechodzi do planu i rusza sama), **Zatrzymaj muzykę** (o godzinie albo po bieżącym utworze) i **Ostatnio grane**. W Ustawieniach ustalisz też godziny, w których muzyka może grać, i włączysz sygnał: trzy krótkie dźwięki 3, 2 i 1 s przed startem utworu.
 
 Przenikanie utworów (Crossfade) w Spotify jest domyślnie wyłączane przy każdym uruchomieniu. Tryb „Mix” playlisty jest zapisany w samej playliście i trzeba go wyłączyć w niej; kolejka go omija, bo puszcza każdy utwór osobno.
 
@@ -99,6 +99,8 @@ player status --json   # to samo dla programów
 | `queue.state` | `playing`, `break` (przerwa, trwa odliczanie) albo `idle` |
 | `queue.starts_at` | kiedy ruszy następny utwór; `null` poza przerwą i przy zatrzymanym odliczaniu |
 | `queue.signal_at` | kiedy zabrzmi pierwszy sygnał; `null`, gdy sygnał jest wyłączony |
+| `queue.time_left`, `queue.ends_at` | ile sekund zostało do końca kolejki z przerwami i kiedy to będzie; `ends_at` to `null`, gdy kolejka nie gra |
+| `queue.unknown` | ile utworów nie ma znanego czasu, więc nie są doliczone |
 | `track_ends_at` | kiedy skończy się bieżący utwór |
 | `stop_at`, `plans[].next` | zaplanowane zatrzymanie i starty |
 

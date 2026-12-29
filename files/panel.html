@@ -88,6 +88,7 @@ code{overflow-wrap:anywhere;font-size:12px}
 <p class="note" id="ver"></p><p class="note" id="upd" role="status"></p>
 </div><p class="note err" id="err" role="alert"></p></section>
 </main><aside aria-labelledby="qh"><h2 id="qh">Kolejka <span id="qn"></span></h2>
+<p class="note" id="total" hidden></p>
 <div id="brk" hidden><p id="cnt" role="timer"></p><div class="row"><button class="main" id="qgo" type="button">Zacznij teraz</button><button id="qhold" type="button">Zatrzymaj odliczanie</button></div></div>
 <ol id="qlist"></ol><p class="note" id="qempty">Kolejka jest pusta.</p>
 <div class="row"><button class="main" id="qstart" type="button">Graj kolejkę</button><button class="text" id="qmix" type="button">Potasuj</button><button class="text" id="qclear" type="button">Wyczyść</button></div>
@@ -110,6 +111,10 @@ const songs=n=>n===1?'1 utwór':n+(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?' utw
 function brk(){const q=d.queue,on=q.state==='break';$('brk').hidden=!on;if(!on)return;
  const s=Math.max(0,q.left-(performance.now()-at)/1000);
  $('cnt').textContent=q.hold?'Przerwa: czekam na Was':'Następny za '+t(Math.ceil(s));$('qhold').textContent=q.hold?'Odliczaj od nowa':'Zatrzymaj odliczanie'}
+const dur=s=>{const m=Math.max(1,Math.round(s/60)),h=Math.floor(m/60);return(h?h+' h ':'')+(m%60||!h?m%60+' min':'')};
+function total(){const q=d.queue,s=q.time_left,e=$('total');e.hidden=!s;if(!s)return;const run=q.running;
+ e.textContent=(run?'Do końca próby: ':'Cała próba: ')+dur(s)+(q.total?' z przerwami':'')+'. '+(q.ends_at?'Koniec około '+hm(q.ends_at)+'.':(run?'Jeśli wznowisz teraz':'Jeśli zaczniesz teraz')+', koniec około '+hm(d.time+s)+'.')
+  +(q.unknown?' Bez '+(q.unknown===1?'1 utworu, którego':q.unknown+' utworów, których')+' czasu jeszcze nie znam.':'')}
 let qkey='';
 function drawq(){const q=d.queue,n=q.total,k=JSON.stringify([n,q.items]);$('qn').textContent=n?'('+songs(n)+')':'';$('qempty').hidden=n>0;
  $('qstart').hidden=!n||q.state==='break';$('qstart').textContent=q.state==='playing'?'Następny teraz':'Graj kolejkę';$('qclear').hidden=!n;$('qmix').hidden=n<2;
@@ -129,10 +134,10 @@ let pkey='';
 function plan(){$('closed').hidden=d.allowed;if(!d.allowed)$('closed').textContent='Teraz są godziny bez muzyki'+(d.opens?', do '+day(d.opens):'')+'.';
  const s=d.stop_after||d.stop_at;$('stopn').hidden=!s;if(s)$('stopt').textContent=d.stop_after?'Muzyka zatrzyma się po tym utworze.':'Muzyka zatrzyma się o '+hm(d.stop_at)+'.';
  const k=JSON.stringify(d.plans);if(k===pkey)return;pkey=k;$('plans').replaceChildren(...d.plans.map(p=>{const l=document.createElement('li'),r=document.createElement('div');r.className='row';
-  l.append(p.missed?p.time+', '+songs(p.count)+': nie ruszyło, bo '+p.missed+'.':day(p.next)+', '+songs(p.count)+(p.days.length?', co tydzień: '+p.days.map(x=>D[x]).join(', '):''));
+  l.append(p.missed?p.time+', '+songs(p.count)+': nie ruszyło, bo '+p.missed+'.':day(p.next)+', '+songs(p.count)+(p.length&&!p.unknown?', koniec około '+hm(p.next+p.length):'')+(p.days.length?', co tydzień: '+p.days.map(x=>D[x]).join(', '):''));
   r.append(link('Wróć do kolejki',()=>control('plan',{action:'back',id:p.id})),link('Usuń',()=>control('plan',{action:'remove',id:p.id})));l.append(r);return l}));
  const f=d.plans.length?d.plans[0]:null;if(f)$('plans').closest('details').open=true}
-function show(){drawq();plan();const on=d.state==='playing';
+function show(){drawq();total();plan();const on=d.state==='playing';
  const mv=d.length>0&&(on||d.state==='paused')&&d.queue.state!=='break';$('seek').disabled=!mv;$('skip').style.visibility=mv?'':'hidden';
  $('state').textContent=d.queue.state==='break'?'Przerwa':{playing:'Teraz gra',paused:'Pauza',finished:'Zakończono',stopped:'Nic nie gra',offline:'Spotify nie działa'}[d.state];
  $('state').className=on?'on':'';$('toggle').hidden=!d.title||d.queue.state==='break';$('toggle').textContent=on?'Pauza':d.state==='finished'?'Od początku':'Wznów';$('track').hidden=!d.title;

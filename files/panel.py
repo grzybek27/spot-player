@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Panel "co teraz gra" i ustawienia aktualizacji. Dane z aplikacji Spotify przez MPRIS."""
-import array, base64, datetime, glob, hashlib, hmac, json, math, os, random, re, secrets, shutil, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
+import array, base64, datetime, glob, hashlib, hmac, json, math, os, random, re, secrets, shutil, socket, subprocess, sys, threading, time, urllib.request
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
@@ -99,24 +99,39 @@ def parse_link(link):
     return "spotify:%s:%s" % m.groups() if m else None
 
 
+def embed_page(uri):
+    """Dane z publicznej strony utworu, playlisty albo albumu."""
+    request = urllib.request.Request("https://open.spotify.com/embed/%s/%s" % tuple(uri.split(":")[1:]),
+                                     headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=10) as r:
+        page = r.read(5000000).decode("utf-8", "replace")
+    data = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+    return json.loads(data[1])["props"]["pageProps"]["state"]["data"]["entity"]
+
+
+def track_info(uri):
+    """(tytuł, sekundy) jednego utworu; pusty tytuł i 0, gdy nieznane."""
+    try:
+        page = embed_page(uri)
+        artists = ", ".join(a["name"] for a in page.get("artists") or []) or page.get("subtitle")
+        return " – ".join(str(v) for v in (page.get("title"), artists) if v)[:200], (page.get("duration") or 0) / 1000
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "", 0
+
+
 def track_list(uri):
-    """Utwory z playlisty albo albumu: (lista (uri, tytuł), ile pominięto, czy lista może być ucięta).
+    """Utwory z playlisty albo albumu: (lista (uri, tytuł, sekundy), ile pominięto, czy lista może być ucięta).
 
     Publiczna strona Spotify podaje najwyżej LIST_LIMIT utworów. Prywatnych playlist nie pokazuje wcale (None).
     """
-    request = urllib.request.Request("https://open.spotify.com/embed/%s/%s" % tuple(uri.split(":")[1:]),
-                                     headers={"User-Agent": "Mozilla/5.0"})
     try:
-        with urllib.request.urlopen(request, timeout=10) as r:
-            page = r.read(5000000).decode("utf-8", "replace")
-        data = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
-        rows = json.loads(data[1])["props"]["pageProps"]["state"]["data"]["entity"]["trackList"]
+        rows = embed_page(uri)["trackList"]
         found = []
         for row in rows:
             link = parse_link(str(row.get("uri", "")))
             if link and link.split(":")[1] in ("track", "episode") and row.get("isPlayable", True):
                 name = " – ".join(str(row[k]).replace("\xa0", " ") for k in ("title", "subtitle") if row.get(k))
-                found.append((link, name[:200]))
+                found.append((link, name[:200], (row.get("duration") or 0) / 1000))
         return found, len(rows) - len(found), len(rows) >= LIST_LIMIT
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
@@ -205,8 +220,8 @@ def whole_list(uri):
         return known
     names = {}
     if known and not known[1] and len(links) == total:  # ta sama kolejność, więc tytuły pasują po numerze
-        names = {n: title for n, (_, title) in enumerate(known[0])}
-    return [(u, names.get(n, "")) for n, u in enumerate(links)], max(0, total - len(links)), False
+        names = {n: track[1:] for n, track in enumerate(known[0])}
+    return [(u, *names.get(n, ("", 0))) for n, u in enumerate(links)], max(0, total - len(links)), False
 
 
 def watch_token(value=None):
@@ -395,6 +410,10 @@ def status_queue(state):
         if q["state"] == "break":
             state += ", czeka na wznowienie" if q["hold"] else f", następny za {clock(q['left'] + 0.99)}"
         rows = [("Stan", state), ("Utworów", q["total"])] + rows
+        if q["time_left"]:
+            end = clock_work.local(q["ends_at"] or time.time() + q["time_left"])
+            rows.insert(2, ("Czas próby", f"{clock(q['time_left'])} z przerwami, " + ("koniec ok." if q["ends_at"] else "przy starcie teraz koniec ok.")
+                            + f" {end:%H:%M}" + (f", bez utworów o nieznanym czasie: {q['unknown']}" if q["unknown"] else "")))
         if q["starts_at"]:
             rows.insert(1, ("Następny start", f"{clock_work.local(q['starts_at']):%H:%M:%S}"))
         rows.append(("Sygnał", "3, 2 i 1 s przed startem" if signal_on() else "wyłączony"))
@@ -518,6 +537,15 @@ def now_playing():
         return dict(cached, position=cached["position"] + (age if cached["state"] == "playing" else 0))
 
 
+def incomplete(item):
+    return not item["title"] or item.get("length") is None
+
+
+def playtime(items):
+    """(sekundy z przerwami pomiędzy, ile utworów ma nieznany czas)"""
+    return (sum(i.get("length") or 0 for i in items) + gap() * max(0, len(items) - 1), sum(not i.get("length") for i in items))
+
+
 class Queue:
     """Kolejka utworów z przerwą między nimi. Stany: idle, playing, break."""
 
@@ -525,11 +553,25 @@ class Queue:
         self.lock, self.playing = threading.RLock(), threading.Lock()
         self.run, self.state, self.until, self.hold, self.go = 0, "idle", 0.0, False, False
         self.last, self.again, self.stop_after = None, False, False
+        self.outside = False  # przerwa po utworze spoza kolejki
         try:
             self.items = json.loads(read_text(os.path.join(FLAGS, "queue.json")) or "[]")
         except ValueError:
             self.items = []
         self.name_items()
+
+    def running(self):
+        return self.state == "playing" or self.state == "break" and not self.outside
+
+    def time_left(self, now):
+        """Ile potrwa reszta próby: bieżący utwór, przerwy i cała kolejka. Druga liczba: utwory o nieznanym czasie."""
+        with self.lock:
+            total, unknown = playtime(self.items)
+            if self.state == "playing":
+                total += max(0, now["length"] - now["position"]) + (gap() if self.items else 0)
+            elif self.running():
+                total += gap() if self.hold else max(0, self.until - time.monotonic())
+            return total, unknown
 
     def save(self):
         path = os.path.join(FLAGS, "queue.json")
@@ -547,8 +589,8 @@ class Queue:
                     "items": [{"id": i["id"], "title": i["title"]} for i in self.items[:QUEUE_SHOWN]]}
 
     def add(self, tracks):
-        """Dopisuje pary (uri, tytuł). Brakujące tytuły dociąga w tle."""
-        new = [{"id": secrets.token_hex(4), "uri": u, "title": t} for u, t in tracks]
+        """Dopisuje trójki (uri, tytuł, sekundy). Brakujące tytuły i czasy dociąga w tle."""
+        new = [{"id": secrets.token_hex(4), "uri": u, "title": t, "length": s or None} for u, t, s in tracks]
         with self.lock:
             self.items += new
             self.save()
@@ -556,29 +598,24 @@ class Queue:
 
     def name_items(self):
         with self.lock:
-            if getattr(self, "naming", False) or all(i["title"] for i in self.items):
+            if getattr(self, "naming", False) or not any(map(incomplete, self.items)):
                 return
             self.naming = True
         threading.Thread(target=self.fill_titles, daemon=True).start()
 
     def fill_titles(self):
-        """Tytuły po kolei od początku kolejki, więc najbliższe utwory mają je najwcześniej."""
+        """Tytuły i czasy po kolei od początku kolejki, więc najbliższe utwory mają je najwcześniej."""
         while True:
             with self.lock:
-                item = next((i for i in self.items if not i["title"]), None)
+                item = next(filter(incomplete, self.items), None)
                 if not item:
                     self.naming = False
                     self.save()
                     return
-            kind, ident = item["uri"].split(":")[1:]
-            url = "https://open.spotify.com/oembed?url=" + urllib.parse.quote(f"https://open.spotify.com/{kind}/{ident}", safe="")
-            try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "spotify-panel"}), timeout=8) as r:
-                    title = str(json.loads(r.read(100000)).get("title", ""))[:200]
-            except (OSError, ValueError):
-                title = ""
+            title, length = track_info(item["uri"])
             with self.lock:
-                item["title"] = title or "Utwór " + ident[:6]
+                item["title"] = item["title"] or title or "Utwór " + item["uri"].split(":")[2][:6]
+                item["length"] = length  # 0: Spotify nie podało, więc drugi raz nie pytamy
 
     def remove(self, ident):
         with self.lock:
@@ -616,7 +653,7 @@ class Queue:
             if self.state != "idle" or not self.items:
                 return
             self.run += 1
-            self.state, self.hold, self.go, self.last = "break", False, False, None
+            self.state, self.hold, self.go, self.last, self.outside = "break", False, False, None, False
             self.until = time.monotonic() + when - time.time()
             threading.Thread(target=lambda run=self.run: self.wait(run) and self.work(run), daemon=True).start()
 
@@ -676,7 +713,7 @@ class Queue:
                     self.stop_after = False
                     self.state = "idle"
                     return
-                self.state, self.hold, self.go, self.until = "break", False, False, time.monotonic() + gap()
+                self.state, self.hold, self.go, self.until, self.outside = "break", False, False, time.monotonic() + gap(), False
             if not self.wait(run):
                 return
 
@@ -751,7 +788,7 @@ class Queue:
             self.run += 1
             run = self.run
             self.state, self.hold, self.go, self.until = "break", False, False, time.monotonic() + gap()
-            self.last, self.again = None, False
+            self.last, self.again, self.outside = None, False, True
         command("Pause")
         if not self.wait(run):
             return
@@ -895,6 +932,7 @@ class Clock:
         with self.lock:
             allowed = self.allowed()
             plans = [{"id": p["id"], "time": p["time"], "days": p["days"], "count": len(p["items"]), "missed": p.get("missed", ""),
+                      "length": playtime(p["items"])[0], "unknown": playtime(p["items"])[1],
                       "next": None if p.get("missed") else self.next_run(p)} for p in self.data["plans"]]
             return {"time": time.time(), "allowed": allowed, "opens": None if allowed else self.opens(),
                     "stop_at": self.data["stop"] or None, "stop_after": queue.stop_after, "plans": plans}
@@ -931,7 +969,7 @@ class Clock:
                 self.data["plans"].remove(plan)
                 self.save()
                 if back:
-                    queue.add([(i["uri"], i["title"]) for i in plan["items"]])
+                    queue.add([(i["uri"], i["title"], i.get("length")) for i in plan["items"]])
 
     def run_plans(self, playing):
         now = time.time()
@@ -1013,7 +1051,11 @@ def good_rules(value):
 def full_state():
     now = now_playing()
     ends = time.time() + now["length"] - now["position"] if now["state"] == "playing" and now["length"] else None
-    return dict(now, track_ends_at=ends, queue=queue.view(), **clock_work.view())
+    view = queue.view()
+    left, unknown = queue.time_left(now)
+    moving = now["state"] == "playing" if view["state"] == "playing" else not view["hold"]
+    view.update(running=queue.running(), time_left=left, ends_at=time.time() + left if queue.running() and moving else None, unknown=unknown)
+    return dict(now, track_ends_at=ends, queue=view, **clock_work.view())
 
 
 def seek(to):
@@ -1390,7 +1432,7 @@ class Handler(BaseHTTPRequestHandler):
                 tracks, skipped, cut = [], 0, False
                 for uri, kind in zip(uris, kinds):
                     if kind in ("track", "episode"):
-                        tracks.append((uri, ""))
+                        tracks.append((uri, "", 0))
                         continue
                     result = whole_list(uri)
                     if not result or not result[0]:
